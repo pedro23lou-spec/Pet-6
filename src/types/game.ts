@@ -81,6 +81,8 @@ export type PetStatusState =
   | 'PLAYING_BALL'
   | 'PLAYING_MUSIC'
   | 'HARVESTING_GARDEN'
+  | 'GARDENING'
+  | 'WASHING_SINK'
   | 'BATHING'
   | 'USING_TOILET'
   | 'WORKING'
@@ -473,6 +475,7 @@ export interface PetState {
   state: PetStatusState;
   stateTimer: number;
   targetFurnitureId: string | null;
+  pendingQueuedActionId?: string | null;
   path: Vec2[];
   bubbleText: string | null;
   bubbleKind: 'speech' | 'thought' | 'icon';
@@ -671,3 +674,53 @@ export interface AchievementDefinition {
 }
 
 export type AchievementUnlockMap = Record<string, number>;
+
+export type QueuedActionKind =
+  | 'use_toilet'
+  | 'take_bath'
+  | 'sleep_bed'
+  | 'wash_hands'
+  | 'wash_dishes'
+  | 'open_fridge'
+  | 'serve_food'
+  | 'cook_stove'
+  | 'water_plot'
+  | 'harvest_plot'
+  | 'plant_plot_picker'
+  | 'plant_plot_seed'
+  | 'water_indoor_pot'
+  | 'pc_research'
+  | 'watch_tv'
+  | 'play_instrument_solo'
+  | 'play_instrument_rhythm'
+  | 'open_bookshelf'
+  | 'open_easel'
+  | 'paint_collab'
+  | 'paint_solo'
+  | 'open_diary'
+  | 'play_ball_penalty'
+  | 'play_basketball'
+  | 'play_arcade'
+  | 'open_lake'
+  | 'lake_fish'
+  | 'repair_furniture'
+  | 'clean_mess'
+  | 'city_gate';
+
+export interface QueuedActionItem {
+  id: string;
+  kind: QueuedActionKind;
+  label: string;
+  emoji: string;
+  targetPoint: Vec2;
+  furnitureId?: string;
+  plotId?: string;
+  messId?: string;
+  sleepMode?: 'nap' | 'deep';
+  seedType?: SeedType;
+  foodId?: FoodItemId;
+  repairMode?: 'choice' | 'minigame';
+  phase: 'walking' | 'acting';
+  createdAt: number;
+}
+

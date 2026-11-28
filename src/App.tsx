@@ -27,7 +27,7 @@ import { QuickGigMinigameModal } from './components/QuickGigMinigameModal';
 import { RepairModal } from './components/RepairModal';
 import { RhythmMinigameModal } from './components/RhythmMinigameModal';
 import { ShopModal, type ShopTab, type StoreVenue } from './components/ShopModal';
-import { type SimTimeScale, TopHud } from './components/TopHud';
+import { type SimTimeScale, TopHud, type TopHudQueueItem } from './components/TopHud';
 import { TvChannelModal } from './components/TvChannelModal';
 import { WishesPanel } from './components/WishesPanel';
 import { computeEarlyAbandonPayout, WorkGateModal } from './components/WorkGateModal';
@@ -120,6 +120,8 @@ import type {
   PetState,
   PetTraits,
   PlacedFurniture,
+  QueuedActionItem,
+  QueuedActionKind,
   QuickGigId,
   RecipeId,
   RoomFloorConfig,
@@ -261,6 +263,8 @@ import {
   buildContextualConversationLine,
   buildScreenApproachEventLine,
   describePetMood,
+  getApproachPoint,
+  getPondApproachPoint,
   pushPetMemory,
   sendPetToBath,
   sendPetToBed,
@@ -1905,6 +1909,8 @@ export default function App() {
 
   const [inventoryOpen, setInventoryOpen] = useState(false);
   const [bookshelfModalId, setBookshelfModalId] = useState<string | null>(null);
+  const bookshelfModalIdRef = useRef<string | null>(null);
+  bookshelfModalIdRef.current = bookshelfModalId;
   const [achievementsOpen, setAchievementsOpen] = useState(false);
   const [achievementToast, setAchievementToast] = useState<{
     id: string;
@@ -1918,7 +1924,11 @@ export default function App() {
   const [shopVenue, setShopVenue] = useState<StoreVenue>('mercado');
   const [shopInitialTab, setShopInitialTab] = useState<ShopTab>('food');
   const [seedPickerPlotId, setSeedPickerPlotId] = useState<string | null>(null);
+  const seedPickerPlotIdRef = useRef<string | null>(null);
+  seedPickerPlotIdRef.current = seedPickerPlotId;
   const [fridgeModalId, setFridgeModalId] = useState<string | null>(null);
+  const fridgeModalIdRef = useRef<string | null>(null);
+  fridgeModalIdRef.current = fridgeModalId;
   const [mailboxOpen, setMailboxOpen] = useState(false);
   const [promotionBanner, setPromotionBanner] = useState<{
     level: number;
@@ -1951,26 +1961,65 @@ export default function App() {
   const [wishesOpen, setWishesOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [penaltyOpen, setPenaltyOpen] = useState(false);
+  const penaltyOpenRef = useRef(false);
+  penaltyOpenRef.current = penaltyOpen;
   const [lakeActionOpen, setLakeActionOpen] = useState(false);
+  const lakeActionOpenRef = useRef(false);
+  lakeActionOpenRef.current = lakeActionOpen;
   const [fishingOpen, setFishingOpen] = useState(false);
+  const fishingOpenRef = useRef(false);
+  fishingOpenRef.current = fishingOpen;
   const [activeFishingFish, setActiveFishingFish] = useState<FishSpecies | null>(null);
   const [cookingStoveId, setCookingStoveId] = useState<string | null>(null);
+  const cookingStoveIdRef = useRef<string | null>(null);
+  cookingStoveIdRef.current = cookingStoveId;
   const [activeCookingSession, setActiveCookingSession] = useState<{
     recipeId: RecipeId;
     stoveId: string;
   } | null>(null);
   const [basketballOpen, setBasketballOpen] = useState(false);
+  const basketballOpenRef = useRef(false);
+  basketballOpenRef.current = basketballOpen;
   const [flappyOpen, setFlappyOpen] = useState(false);
+  const flappyOpenRef = useRef(false);
+  flappyOpenRef.current = flappyOpen;
   const [rhythmSession, setRhythmSession] = useState<{
     furnitureId: string;
     family: InstrumentFamily;
     instrumentName: string;
   } | null>(null);
+  const rhythmSessionRef = useRef(rhythmSession);
+  rhythmSessionRef.current = rhythmSession;
   const [easelModalOpen, setEaselModalOpen] = useState(false);
+  const easelModalOpenRef = useRef(false);
+  easelModalOpenRef.current = easelModalOpen;
   const [collabOpen, setCollabOpen] = useState(false);
+  const collabOpenRef = useRef(false);
+  collabOpenRef.current = collabOpen;
   const [collabSubmitting, setCollabSubmitting] = useState(false);
   const [collabError, setCollabError] = useState<string | null>(null);
   const [debugModalOpen, setDebugModalOpen] = useState(false);
+  const [actionQueue, setActionQueue] = useState<QueuedActionItem[]>([]);
+  const actionQueueRef = useRef<QueuedActionItem[]>([]);
+  actionQueueRef.current = actionQueue;
+  const activeSinkActionRef = useRef<'hands' | 'dishes' | null>(null);
+  const activeGardenActionRef = useRef<{
+    mode: 'water' | 'plant_seed' | 'water_pot';
+    seedType?: SeedType;
+  } | null>(null);
+  const cleaningMessIdRef = useRef<string | null>(null);
+  cleaningMessIdRef.current = cleaningMessId;
+  const tvChannelModalIdRef = useRef<string | null>(null);
+  tvChannelModalIdRef.current = tvChannelModalId;
+  const handleQueuedItemArrivedRef = useRef<(actionId: string) => void>(() => {});
+  const advanceActionQueueRef = useRef<() => void>(() => {});
+  const enqueueActionRef = useRef<
+    (spec: Omit<QueuedActionItem, 'id' | 'phase' | 'createdAt'>) => boolean
+  >(() => false);
+  const finishSinkActionRef = useRef<(furnitureId: string | null) => void>(() => {});
+  const finishGardeningActionRef = useRef<
+    (targetPlotId: string | null, targetFurnitureId: string | null) => void
+  >(() => {});
   const [hudBubble, setHudBubble] = useState<{
     text: string;
     kind: 'speech' | 'thought';
@@ -1996,6 +2045,8 @@ export default function App() {
     furnitureId: string | null;
     initialMode: 'choice' | 'minigame';
   }>({ open: false, furnitureId: null, initialMode: 'choice' });
+  const repairModalRef = useRef(repairModal);
+  repairModalRef.current = repairModal;
 
   const [placingType, setPlacingType] = useState<FurnitureType | null>(null);
   const [movingFurnitureId, setMovingFurnitureId] = useState<string | null>(null);
@@ -3614,13 +3665,14 @@ export default function App() {
   );
 
   // 1b. Collaborative Easel Pre-Validation (Checks ⚡ and Free Will BEFORE opening the canvas)
-  const handleStartCollabPaintRequest = useCallback(() => {
+  const executeCollabPaintOnArrival = useCallback(() => {
     const pet = petRef.current;
     setEaselModalOpen(false);
     if (pet.state === 'WORKING') {
       const msg = `${pet.name} está trabalhando agora e não pode pintar!`;
       addFloatingNotice(pet.x, pet.y - 28, 'Pet trabalhando agora!', '#D97706');
       triggerHudBubble(msg, 'thought');
+      advanceActionQueueRef.current();
       return;
     }
 
@@ -3630,6 +3682,7 @@ export default function App() {
       const msg = 'Sem energia social (0 ⚡) para desenhar juntos agora!';
       addFloatingNotice(pet.x, pet.y - 28, 'Sem energia social (0 ⚡)!', '#DC2626');
       triggerHudBubble(msg, 'thought');
+      advanceActionQueueRef.current();
       return;
     }
 
@@ -3649,6 +3702,7 @@ export default function App() {
       triggerHudBubble(pet.bubbleText, 'speech');
       soundFx.playPetVoice(pet.affinity < 26 ? 'grumpy' : 'happy', 2);
       addFloatingNotice(pet.x, pet.y - 34, 'Recusou desenhar (-1 ⚡)', '#6C6054');
+      advanceActionQueueRef.current();
       return;
     }
 
@@ -3656,33 +3710,79 @@ export default function App() {
     setCollabOpen(true);
   }, [addFloatingNotice, handleConsumeSocialBattery, rollFreeWillAcceptance, triggerHudBubble]);
 
+  const handleStartCollabPaintRequest = useCallback(() => {
+    const easel = furnitureRef.current.find((f) => f.type === 'easel');
+    if (easelModalOpenRef.current || !easel) {
+      executeCollabPaintOnArrival();
+      return;
+    }
+    const targetPt = getApproachPoint(easel, houseTierRef.current);
+    enqueueActionRef.current({
+      kind: 'paint_collab',
+      label: 'Pintar Juntos',
+      emoji: '🎨',
+      targetPoint: targetPt,
+      furnitureId: easel.id,
+    });
+  }, [executeCollabPaintOnArrival]);
+
   // 1c. Encourage Pet to Paint Solo (Free, 0 ⚡, local procedural canvas)
-  const handleEncourageSoloPaint = useCallback(() => {
+  const executeSoloPaintOnArrival = useCallback(() => {
     const pet = petRef.current;
     setEaselModalOpen(false);
     if (pet.state === 'WORKING') {
       addFloatingNotice(pet.x, pet.y - 28, 'Pet trabalhando agora!', '#D97706');
       triggerHudBubble(`${pet.name} está trabalhando agora!`, 'thought');
+      advanceActionQueueRef.current();
       return;
     }
     if (paintInFlightRef.current) {
       addFloatingNotice(pet.x, pet.y - 28, 'Já está pintando agora!', '#059669');
+      advanceActionQueueRef.current();
       return;
     }
     const easel = furnitureRef.current.find((f) => f.type === 'easel');
     if (!easel) {
       addFloatingNotice(pet.x, pet.y - 28, 'Coloque um cavalete primeiro!', '#DC2626');
+      advanceActionQueueRef.current();
       return;
     }
     setSelectedFurnitureId(null);
     pet.secondsWithoutAttention = 0;
     soloPaintRequestedRef.current = true;
-    sendPetToPaint(pet, easel);
+    pet.targetFurnitureId = easel.id;
+    pet.targetPlotId = null;
+    pet.activeComputerActivity = null;
+    pet.interactionPauseTimer = 0;
+    pet.state = 'INSPIRING';
+    pet.stateTimer = 1.6;
+    pet.bubbleText = 'Oba! Indo pintar um quadro no cavalete!';
+    pet.bubbleKind = 'speech';
+    pet.bubbleTimer = 3.2;
     lastSpokenBubbleRef.current = pet.bubbleText;
     lastHudBubbleRef.current = pet.bubbleText;
     triggerHudBubble(pet.bubbleText, 'speech');
     soundFx.playPetVoice('happy', 2);
   }, [addFloatingNotice, triggerHudBubble]);
+
+  const handleEncourageSoloPaint = useCallback(() => {
+    const easel = furnitureRef.current.find((f) => f.type === 'easel');
+    if (!easel) {
+      addFloatingNotice(petRef.current.x, petRef.current.y - 28, 'Coloque um cavalete primeiro!', '#DC2626');
+      return;
+    }
+    if (easelModalOpenRef.current) {
+      executeSoloPaintOnArrival();
+      return;
+    }
+    enqueueActionRef.current({
+      kind: 'paint_solo',
+      label: 'Pintar Quadro',
+      emoji: '🖌️',
+      targetPoint: getApproachPoint(easel, houseTierRef.current),
+      furnitureId: easel.id,
+    });
+  }, [addFloatingNotice, executeSoloPaintOnArrival]);
 
   // Finalizes collaborative painting (from Gemini API OR 12s procedural fallback)
   const finalizeCollabArtwork = useCallback(
@@ -3988,25 +4088,33 @@ export default function App() {
   );
 
   // 2b. Player-Suggested Computer Research (1 ⚡ Social Battery, 50% Free Will roll)
-  const handleSuggestPcResearch = useCallback(
+  const executePcResearchOnArrival = useCallback(
     async (computerId: string) => {
       const pet = petRef.current;
       if (pet.state === 'WORKING') {
         addFloatingNotice(pet.x, pet.y - 28, 'Pet trabalhando agora!', '#D97706');
+        advanceActionQueueRef.current();
         return;
       }
       if (discoveryInFlightRef.current) {
         addFloatingNotice(pet.x, pet.y - 28, 'Já está pesquisando agora!', '#0284C7');
+        advanceActionQueueRef.current();
         return;
       }
 
       const pcItem = furnitureRef.current.find((f) => f.id === computerId);
-      if (pcItem?.isBroken) {
+      if (!pcItem) {
+        advanceActionQueueRef.current();
+        return;
+      }
+      if (pcItem.isBroken) {
         addFloatingNotice(pcItem.x, pcItem.y - 28, 'PC quebrado! Conserte antes.', '#DC2626');
+        advanceActionQueueRef.current();
         return;
       }
       if (houseBillStateRef.current.powerWaterCut) {
         addFloatingNotice(pet.x, pet.y - 28, 'Luz cortada! Pague a conta no Correio!', '#DC2626');
+        advanceActionQueueRef.current();
         return;
       }
 
@@ -4019,6 +4127,7 @@ export default function App() {
           'Sem energia social (0 ⚡)!',
           '#DC2626'
         );
+        advanceActionQueueRef.current();
         return;
       }
 
@@ -4027,6 +4136,7 @@ export default function App() {
       const accepted = rollFreeWillAcceptance();
       if (!accepted) {
         triggerFreeWillRefusal('pc', 'Recusou pesquisar (-1 ⚡)');
+        advanceActionQueueRef.current();
         return;
       }
 
@@ -4035,7 +4145,7 @@ export default function App() {
       discoveryInFlightRef.current = true;
 
       pet.secondsWithoutAttention = 0;
-      pet.targetFurnitureId = pcItem?.id ?? null;
+      pet.targetFurnitureId = pcItem.id;
       pet.targetPlotId = null;
       pet.activeComputerActivity = 'research';
       pet.state = 'BROWSING';
@@ -4045,9 +4155,7 @@ export default function App() {
       pet.bubbleKind = 'speech';
       pet.bubbleTimer = 3.6;
       lastSpokenBubbleRef.current = pet.bubbleText;
-      if (pcItem) {
-        recordFurnitureUsage(pcItem.id);
-      }
+      recordFurnitureUsage(pcItem.id);
 
       try {
         const mood = describePetMood(pet);
@@ -4148,6 +4256,33 @@ export default function App() {
       showSafeApiBanner,
       triggerFreeWillRefusal,
     ]
+  );
+
+  const handleSuggestPcResearch = useCallback(
+    (computerId: string) => {
+      const pcItem = furnitureRef.current.find((f) => f.id === computerId);
+      if (!pcItem) return;
+      if (pcItem.isBroken) {
+        addFloatingNotice(pcItem.x, pcItem.y - 28, 'PC quebrado! Conserte antes.', '#DC2626');
+        return;
+      }
+      if (houseBillStateRef.current.powerWaterCut) {
+        addFloatingNotice(petRef.current.x, petRef.current.y - 28, 'Luz cortada! Pague a conta no Correio!', '#DC2626');
+        return;
+      }
+      if (discoveryInFlightRef.current) {
+        addFloatingNotice(petRef.current.x, petRef.current.y - 28, 'Já está pesquisando agora!', '#0284C7');
+        return;
+      }
+      enqueueActionRef.current({
+        kind: 'pc_research',
+        label: 'Pesquisar no PC',
+        emoji: '💻',
+        targetPoint: getApproachPoint(pcItem, houseTierRef.current),
+        furnitureId: pcItem.id,
+      });
+    },
+    [addFloatingNotice]
   );
 
   // 3. Gemini Secret Diary Entry Handler (30-min autonomous AI cooldown; silent resilience)
@@ -4860,17 +4995,52 @@ export default function App() {
             soundFx.playInstrumentAutonomousPhrase(family, musicLvl);
             awardSkillXp('musica', xpGain, petRef.current);
           },
+          onPlayWaterSound: () => {
+            soundFx.playWater();
+          },
+          onQueuedActionArrived: (actionId) => {
+            handleQueuedItemArrivedRef.current(actionId);
+          },
+          onFinishWashSink: (sinkId) => {
+            finishSinkActionRef.current(sinkId);
+          },
+          onFinishGardening: (plotId, potId) => {
+            finishGardeningActionRef.current(plotId, potId);
+          },
         },
         petRadialMenuRef.current.open,
         houseBillStateRef.current.powerWaterCut,
         autoPaintAllowed,
         getRoomComfortBonus(houseTierRef.current, roomFloorsRef.current),
         messesRef.current.length,
-        currentComfort
+        currentComfort,
+        Boolean(
+          fridgeModalIdRef.current ||
+            cookingStoveIdRef.current ||
+            repairModalRef.current.open ||
+            cleaningMessIdRef.current ||
+            tvChannelModalIdRef.current ||
+            easelModalOpenRef.current ||
+            collabOpenRef.current ||
+            diaryModalRef.current.open ||
+            bookshelfModalIdRef.current ||
+            seedPickerPlotIdRef.current ||
+            lakeActionOpenRef.current ||
+            fishingOpenRef.current ||
+            penaltyOpenRef.current ||
+            basketballOpenRef.current ||
+            flappyOpenRef.current ||
+            rhythmSessionRef.current ||
+            cityMapOpenRef.current
+        )
       );
       }
       if (prevPetState === 'SLEEPING' && petRef.current.state !== 'SLEEPING') {
         completeWish('sleep_rest');
+      }
+      if (prevPetState !== petRef.current.state) {
+        const syncedState = petRef.current.state;
+        setHudStats((prev) => (prev.state === syncedState ? prev : { ...prev, state: syncedState }));
       }
       if (
         returningHomeFromGateRef.current &&
@@ -4879,21 +5049,8 @@ export default function App() {
         returningHomeFromGateRef.current = false;
       }
 
-      // Open CityMapModal once the pet finishes walking to the city gate
       if (pendingGateCityMapRef.current) {
-        const gatePet = petRef.current;
-        if (gatePet.state !== 'WALKING_TO_OBJECT') {
-          pendingGateCityMapRef.current = false;
-          const distToGate = Math.hypot(
-            gatePet.x - WORK_GATE.approachX,
-            gatePet.y - WORK_GATE.approachY
-          );
-          if (distToGate <= 36) {
-            gateSwingUntilRef.current = nowMs + 1400;
-            soundFx.playPlace();
-            setCityMapOpen(true);
-          }
-        }
+        pendingGateCityMapRef.current = false;
       }
 
       // Dirty kitchen penalty (>= 3 dirty dishes on sink): complaint & -1 Affinity with 10-min cooldown
@@ -5206,6 +5363,29 @@ export default function App() {
             screenApproach: approachRender,
             notices: noticesRef.current,
             hearts: heartsRef.current,
+            activeWalkTarget:
+              petRef.current.state === 'WALKING_TO_OBJECT'
+                ? petRef.current.pendingQueuedActionId &&
+                  actionQueueRef.current[0]?.id === petRef.current.pendingQueuedActionId
+                  ? {
+                      x: actionQueueRef.current[0].targetPoint.x,
+                      y: actionQueueRef.current[0].targetPoint.y,
+                      emoji: actionQueueRef.current[0].emoji,
+                    }
+                  : petRef.current.path.length > 0
+                    ? petRef.current.path[petRef.current.path.length - 1]
+                    : null
+                : null,
+            queuedWalkTargets: actionQueueRef.current
+              .filter(
+                (q, idx) =>
+                  !(
+                    idx === 0 &&
+                    petRef.current.state === 'WALKING_TO_OBJECT' &&
+                    petRef.current.pendingQueuedActionId === q.id
+                  )
+              )
+              .map((q) => ({ x: q.targetPoint.x, y: q.targetPoint.y, emoji: q.emoji })),
           });
 
           ctx.restore();
@@ -5528,7 +5708,7 @@ export default function App() {
     return Math.hypot(worldPos.x - pet.x, worldPos.y - pet.y) <= 36;
   }, []);
 
-  const handleOpenFridge = useCallback(
+  const openFridgeModalImmediate = useCallback(
     (fridgeId: string) => {
       setFridgeModalId(fridgeId);
       const nextCount = fridgeInspectCountRef.current + 1;
@@ -5539,6 +5719,20 @@ export default function App() {
     },
     [unlockAchievement]
   );
+
+  const handleOpenFridge = useCallback((fridgeId: string) => {
+    const target = furnitureRef.current.find(
+      (f) => f.id === fridgeId && isFridgeFurniture(f.type)
+    );
+    if (!target) return;
+    enqueueActionRef.current({
+      kind: 'open_fridge',
+      label: 'Abrir Geladeira',
+      emoji: '🧊',
+      targetPoint: getApproachPoint(target, houseTierRef.current),
+      furnitureId: target.id,
+    });
+  }, []);
 
   const handleServeFoodFromFridge = useCallback(
     (foodId: FoodItemId, fridgeId: string) => {
@@ -5575,7 +5769,13 @@ export default function App() {
         );
         setFridgeModalId(null);
         if (workingStove) {
-          setCookingStoveId(workingStove.id);
+          enqueueActionRef.current({
+            kind: 'cook_stove',
+            label: 'Cozinhar no Fogão',
+            emoji: '🍳',
+            targetPoint: getApproachPoint(workingStove, houseTierRef.current),
+            furnitureId: workingStove.id,
+          });
         }
         return;
       }
@@ -5708,29 +5908,59 @@ export default function App() {
     ]
   );
 
-  const handleOpenRepairChoice = useCallback(
-    (furnitureId: string) => {
-      const now = Date.now();
-      const prev = brokenTryTrackerRef.current;
-      if (prev.id === furnitureId && now - prev.lastAt < 30_000) {
-        const nextCount = prev.count + 1;
-        brokenTryTrackerRef.current = { id: furnitureId, count: nextCount, lastAt: now };
-        if (nextCount >= 3) {
-          unlockAchievement('ach_teimoso_quebrado');
+  const openRepairModalImmediate = useCallback(
+    (furnitureId: string, mode: 'choice' | 'minigame' = 'choice') => {
+      if (mode === 'choice') {
+        const now = Date.now();
+        const prev = brokenTryTrackerRef.current;
+        if (prev.id === furnitureId && now - prev.lastAt < 30_000) {
+          const nextCount = prev.count + 1;
+          brokenTryTrackerRef.current = { id: furnitureId, count: nextCount, lastAt: now };
+          if (nextCount >= 3) {
+            unlockAchievement('ach_teimoso_quebrado');
+          }
+        } else {
+          brokenTryTrackerRef.current = { id: furnitureId, count: 1, lastAt: now };
         }
-      } else {
-        brokenTryTrackerRef.current = { id: furnitureId, count: 1, lastAt: now };
       }
       setSelectedFurnitureId(null);
-      setRepairModal({ open: true, furnitureId, initialMode: 'choice' });
+      setRepairModal({ open: true, furnitureId, initialMode: mode });
     },
     [unlockAchievement]
   );
 
-  const handleOpenRepairMinigame = useCallback((furnitureId: string) => {
-    setSelectedFurnitureId(null);
-    setRepairModal({ open: true, furnitureId, initialMode: 'minigame' });
+  const handleOpenRepairChoice = useCallback((furnitureId: string) => {
+    const target = furnitureRef.current.find((f) => f.id === furnitureId);
+    if (!target) return;
+    enqueueActionRef.current({
+      kind: 'repair_furniture',
+      label: `Consertar ${FURNITURE_CATALOG[target.type].shortName}`,
+      emoji: '🔧',
+      targetPoint: getApproachPoint(target, houseTierRef.current),
+      furnitureId: target.id,
+      repairMode: 'choice',
+    });
   }, []);
+
+  const handleOpenRepairMinigame = useCallback(
+    (furnitureId: string) => {
+      const target = furnitureRef.current.find((f) => f.id === furnitureId);
+      if (!target) return;
+      if (fridgeModalIdRef.current || cookingStoveIdRef.current) {
+        openRepairModalImmediate(furnitureId, 'minigame');
+        return;
+      }
+      enqueueActionRef.current({
+        kind: 'repair_furniture',
+        label: `Consertar ${FURNITURE_CATALOG[target.type].shortName}`,
+        emoji: '🔧',
+        targetPoint: getApproachPoint(target, houseTierRef.current),
+        furnitureId: target.id,
+        repairMode: 'minigame',
+      });
+    },
+    [openRepairModalImmediate]
+  );
 
   const handleRepairMinigameSuccess = useCallback(
     (furnitureId: string, xpGained: number) => {
@@ -5831,13 +6061,13 @@ export default function App() {
         addFloatingNotice(target.x, target.y - 28, '⚡ Luz cortada! Pague a conta.', '#DC2626');
         return;
       }
-      const pet = petRef.current;
-      if (pet.state === 'WORKING') {
-        addFloatingNotice(pet.x, pet.y - 28, 'Pet trabalhando agora!', '#D97706');
-        return;
-      }
-      setSelectedFurnitureId(null);
-      setTvChannelModalId(tvId);
+      enqueueActionRef.current({
+        kind: 'watch_tv',
+        label: 'Assistir TV',
+        emoji: '📺',
+        targetPoint: getApproachPoint(target, houseTierRef.current),
+        furnitureId: target.id,
+      });
     },
     [addFloatingNotice, handleOpenRepairChoice]
   );
@@ -5942,30 +6172,18 @@ export default function App() {
     ]
   );
 
-  const handleSleepOnBed = useCallback(
-    (bedId: string, mode: 'nap' | 'deep') => {
-      const item = furnitureRef.current.find((f) => f.id === bedId && isBedFurniture(f.type));
-      if (!item) return;
-      const pet = petRef.current;
-      if (pet.state === 'WORKING') {
-        addFloatingNotice(pet.x, pet.y - 28, 'Pet trabalhando agora!', '#D97706');
-        return;
-      }
-      lastDirectPetContactAtRef.current = Date.now();
-      pet.secondsWithoutAttention = 0;
-      sendPetToBed(pet, item, mode);
-      soundFx.playPlace();
-      addFloatingNotice(
-        item.x,
-        item.y - 26,
-        mode === 'nap' ? '💤 Indo tirar cochilo (~30s)' : '🛌 Indo dormir profundo (100%)',
-        '#4F46E5'
-      );
-      setSelectedFurnitureId(null);
-      persistPetSnapshot(pet);
-    },
-    [addFloatingNotice, persistPetSnapshot]
-  );
+  const handleSleepOnBed = useCallback((bedId: string, mode: 'nap' | 'deep') => {
+    const item = furnitureRef.current.find((f) => f.id === bedId && isBedFurniture(f.type));
+    if (!item) return;
+    enqueueActionRef.current({
+      kind: 'sleep_bed',
+      label: mode === 'nap' ? 'Cochilar' : 'Dormir',
+      emoji: mode === 'nap' ? '💤' : '🛌',
+      targetPoint: getApproachPoint(item, houseTierRef.current),
+      furnitureId: item.id,
+      sleepMode: mode,
+    });
+  }, []);
 
   const handleWakeUpPet = useCallback(() => {
     const pet = petRef.current;
@@ -6005,26 +6223,24 @@ export default function App() {
         handleOpenRepairChoice(toiletId);
         return;
       }
-      const pet = petRef.current;
-      if (pet.state === 'WORKING') {
-        addFloatingNotice(pet.x, pet.y - 28, 'Pet trabalhando agora!', '#D97706');
+      if (houseBillStateRef.current.powerWaterCut && isBlockedByUtilityCut(item.type)) {
+        addFloatingNotice(
+          item.x,
+          item.y - 26,
+          'Água cortada! Pague no Correio!',
+          '#DC2626'
+        );
         return;
       }
-      const now = Date.now();
-      const prevSpam = bathroomSpamTrackerRef.current;
-      const nextSpamCount = now - prevSpam.lastAt < 45_000 ? prevSpam.count + 1 : 1;
-      bathroomSpamTrackerRef.current = { count: nextSpamCount, lastAt: now };
-      if (nextSpamCount >= 3) {
-        unlockAchievement('ach_banheiro_spam');
-      }
-      lastDirectPetContactAtRef.current = now;
-      pet.secondsWithoutAttention = 0;
-      sendPetToToilet(pet, item);
-      soundFx.playPlace();
-      addFloatingNotice(item.x, item.y - 26, '🚽 Indo usar o vaso!', '#0284C7');
-      setSelectedFurnitureId(null);
+      enqueueActionRef.current({
+        kind: 'use_toilet',
+        label: 'Usar Banheiro',
+        emoji: '🚽',
+        targetPoint: getApproachPoint(item, houseTierRef.current),
+        furnitureId: item.id,
+      });
     },
-    [addFloatingNotice, handleOpenRepairChoice, unlockAchievement]
+    [addFloatingNotice, handleOpenRepairChoice]
   );
 
   const handleCompleteCleaningMess = useCallback(
@@ -6430,7 +6646,7 @@ export default function App() {
       const item = furnitureRef.current.find((f) => f.id === furnitureId);
       if (!item || !isBathFixtureFurniture(item.type)) return;
       if (item.isBroken) {
-        addFloatingNotice(item.x, item.y - 26, 'Banho quebrado! Conserte antes.', '#DC2626');
+        handleOpenRepairChoice(furnitureId);
         return;
       }
       if (houseBillStateRef.current.powerWaterCut && isBlockedByUtilityCut(item.type)) {
@@ -6442,30 +6658,15 @@ export default function App() {
         );
         return;
       }
-      const pet = petRef.current;
-      if (pet.state === 'WORKING') {
-        addFloatingNotice(pet.x, pet.y - 28, 'Pet trabalhando agora!', '#D97706');
-        return;
-      }
-      const now = Date.now();
-      const prevSpam = bathroomSpamTrackerRef.current;
-      const nextSpamCount = now - prevSpam.lastAt < 45_000 ? prevSpam.count + 1 : 1;
-      bathroomSpamTrackerRef.current = { count: nextSpamCount, lastAt: now };
-      if (nextSpamCount >= 3) {
-        unlockAchievement('ach_banheiro_spam');
-      }
-      lastDirectPetContactAtRef.current = now;
-      dirtySinceAtRef.current = null;
-      if (screenApproachRef.current?.reason === 'dirty_bath_fourth_wall') {
-        dismissScreenApproach();
-      }
-      pet.secondsWithoutAttention = 0;
-      sendPetToBath(pet, item);
-      soundFx.playPlace();
-      addFloatingNotice(item.x, item.y - 26, 'Indo tomar banho!', '#0284C7');
-      setSelectedFurnitureId(null);
+      enqueueActionRef.current({
+        kind: 'take_bath',
+        label: 'Tomar Banho',
+        emoji: '🛁',
+        targetPoint: getApproachPoint(item, houseTierRef.current),
+        furnitureId: item.id,
+      });
     },
-    [addFloatingNotice, dismissScreenApproach, unlockAchievement]
+    [addFloatingNotice, handleOpenRepairChoice]
   );
 
   const handleWashHands = useCallback(
@@ -6473,34 +6674,18 @@ export default function App() {
       const item = furnitureRef.current.find((f) => f.id === sinkId && f.type === 'kitchen_sink');
       if (!item) return;
       if (item.isBroken) {
-        addFloatingNotice(item.x, item.y - 26, 'Pia vazando! Conserte antes.', '#DC2626');
+        handleOpenRepairChoice(sinkId);
         return;
       }
-      const pet = petRef.current;
-      if (pet.state === 'WORKING') {
-        addFloatingNotice(pet.x, pet.y - 28, 'Pet trabalhando agora!', '#D97706');
-        return;
-      }
-      pet.secondsWithoutAttention = 0;
-      pet.hygiene = Math.min(100, (pet.hygiene ?? 100) + 10);
-      soundFx.playWater();
-      spawnParticleBurst(item.x, item.y - 8, 'water', 8);
-      spawnParticleBurst(pet.x, pet.y - 12, 'water', 6);
-      pet.bubbleText = '🧼 Mãos bem limpinhas! Que frescor!';
-      pet.bubbleKind = 'speech';
-      pet.bubbleTimer = 3.2;
-      lastSpokenBubbleRef.current = pet.bubbleText;
-      addFloatingNotice(item.x, item.y - 26, '+10% Higiene', '#0284C7');
-      recordFurnitureUsage(sinkId);
-      setHudStats((prev) => ({
-        ...prev,
-        hygiene: pet.hygiene,
-        mood: describePetMood(pet),
-      }));
-      persistPetSnapshot(pet);
-      setSelectedFurnitureId(null);
+      enqueueActionRef.current({
+        kind: 'wash_hands',
+        label: 'Lavar Mãos',
+        emoji: '🧼',
+        targetPoint: getApproachPoint(item, houseTierRef.current),
+        furnitureId: item.id,
+      });
     },
-    [addFloatingNotice, persistPetSnapshot, recordFurnitureUsage, spawnParticleBurst]
+    [handleOpenRepairChoice]
   );
 
   const handleWashDishes = useCallback(
@@ -6508,63 +6693,29 @@ export default function App() {
       const item = furnitureRef.current.find((f) => f.id === sinkId && f.type === 'kitchen_sink');
       if (!item || dirtyDishesRef.current <= 0) return;
       if (item.isBroken) {
-        addFloatingNotice(item.x, item.y - 26, 'Pia vazando! Conserte antes.', '#DC2626');
+        handleOpenRepairChoice(sinkId);
         return;
       }
-      const pet = petRef.current;
-      if (pet.state === 'WORKING') {
-        addFloatingNotice(pet.x, pet.y - 28, 'Pet trabalhando agora!', '#D97706');
-        return;
-      }
-
-      // Free Will rule (with Pity System) on washing dishes (chore)
-      const accepted = rollFreeWillAcceptance(true, 'dishes');
-      if (!accepted) {
-        triggerFreeWillRefusal('dishes', '🍽️ Recusou lavar a louça!');
-        return;
-      }
-
-      dirtyDishesRef.current = 0;
-      setDirtyDishes(0);
-      pet.secondsWithoutAttention = 0;
-      pet.hygiene = Math.max(0, (pet.hygiene ?? 100) - 6);
-      pet.mentalEnergy = Math.max(0, pet.mentalEnergy - 7);
-      soundFx.playWater();
-      spawnParticleBurst(item.x, item.y - 8, 'water', 10);
-      pet.bubbleText = '🍽️ Pia limpinha! Só sujei um pouco as patas (-6% Higiene).';
-      pet.bubbleKind = 'speech';
-      pet.bubbleTimer = 4.4;
-      lastSpokenBubbleRef.current = pet.bubbleText;
-      pushPetMemory(pet, 'Lavei toda a louça suja na pia da cozinha!');
-      addFloatingNotice(item.x, item.y - 28, 'Louça lavada! -6% Higiene · -7% Diversão', '#059669');
-      recordFurnitureUsage(sinkId);
-      incrementPersonalityCounter(pet, 'cleaningAndRepairs', 1);
-      completeWish('wash_dishes');
-      setHudStats((prev) => ({
-        ...prev,
-        hygiene: pet.hygiene,
-        mentalEnergy: pet.mentalEnergy,
-        mood: describePetMood(pet),
-      }));
-      persistPetSnapshot(pet);
-      setSelectedFurnitureId(null);
+      enqueueActionRef.current({
+        kind: 'wash_dishes',
+        label: 'Lavar Louça',
+        emoji: '🍽️',
+        targetPoint: getApproachPoint(item, houseTierRef.current),
+        furnitureId: item.id,
+      });
     },
-    [
-      addFloatingNotice,
-      completeWish,
-      persistPetSnapshot,
-      recordFurnitureUsage,
-      rollFreeWillAcceptance,
-      spawnParticleBurst,
-      triggerFreeWillRefusal,
-    ]
+    [handleOpenRepairChoice]
   );
 
   const handleOpenDiaryModal = useCallback((furnitureId: string) => {
-    setDiaryModal({
-      open: true,
-      furnitureId,
-      phase: 'choice',
+    const item = furnitureRef.current.find((f) => f.id === furnitureId && f.type === 'diary');
+    if (!item) return;
+    enqueueActionRef.current({
+      kind: 'open_diary',
+      label: 'Abrir Diário',
+      emoji: '📔',
+      targetPoint: getApproachPoint(item, houseTierRef.current),
+      furnitureId: item.id,
     });
   }, []);
 
@@ -6835,47 +6986,15 @@ export default function App() {
         return;
       }
 
-      lastDirectPetContactAtRef.current = now;
-      indoorPotCooldownRef.current[pot.id] = now + 45_000;
-      setIndoorPotTick((t) => t + 1);
-      spawnParticleBurst(pot.x, pot.y - 6, 'water', 7);
-      spawnHeartBurst(pot.x, pot.y - 16, 2);
-      soundFx.playWater();
-
-      const pet = petRef.current;
-      pet.secondsWithoutAttention = 0;
-      pet.mentalEnergy = Math.min(100, pet.mentalEnergy + 6);
-      pet.boredom = Math.max(0, (pet.boredom ?? 0) - 12);
-      pet.inspiration = Math.min(100, pet.inspiration + 3);
-      pet.affinity = Math.min(100, pet.affinity + 1);
-      pet.happyEyesTimer = Math.max(pet.happyEyesTimer, 2.0);
-      if (pet.state !== 'WORKING' && pet.state !== 'SLEEPING') {
-        pet.bubbleText = '🌸 A plantinha da sala ficou linda e o ambiente mais fresco!';
-        pet.bubbleKind = 'speech';
-        pet.bubbleTimer = 3.6;
-        lastSpokenBubbleRef.current = pet.bubbleText;
-        triggerHudBubble(pet.bubbleText, 'speech');
-      }
-
-      addFloatingNotice(pot.x, pot.y - 26, '🌸 Vaso cuidado! +6% Diversão · Conforto', '#059669');
-      completeWish('water_plant');
-      setHudStats((prev) => ({
-        ...prev,
-        mentalEnergy: pet.mentalEnergy,
-        inspiration: pet.inspiration,
-        affinity: pet.affinity,
-        mood: describePetMood(pet),
-      }));
-      persistPetSnapshot(pet);
+      enqueueActionRef.current({
+        kind: 'water_indoor_pot',
+        label: 'Regar Vaso',
+        emoji: '🌸',
+        targetPoint: getApproachPoint(pot, houseTierRef.current),
+        furnitureId: pot.id,
+      });
     },
-    [
-      addFloatingNotice,
-      completeWish,
-      persistPetSnapshot,
-      spawnHeartBurst,
-      spawnParticleBurst,
-      triggerHudBubble,
-    ]
+    [addFloatingNotice, spawnParticleBurst]
   );
 
   // Live countdown ticker while an indoor plant pot is selected in InventoryBar
@@ -8393,36 +8512,12 @@ export default function App() {
       setCityMapOpen(true);
       return;
     }
-    returningHomeFromGateRef.current = false;
-    pet.sleepMode = undefined;
-    pet.sleepEndTime = undefined;
-    pet.sleepTargetEnergy = undefined;
-    pet.targetFurnitureId = null;
-    pet.targetPlotId = null;
-    pet.activeComputerActivity = null;
-    pet.interactionPauseTimer = 0;
-    pet.secondsWithoutAttention = 0;
-
-    const distToGate = Math.hypot(pet.x - WORK_GATE.approachX, pet.y - WORK_GATE.approachY);
-    if (distToGate <= 24) {
-      pendingGateCityMapRef.current = false;
-      gateSwingUntilRef.current = Date.now() + 1400;
-      soundFx.playPlace();
-      setCityMapOpen(true);
-      return;
-    }
-
-    pendingGateCityMapRef.current = true;
-    pet.path = findPath(
-      pet,
-      { x: WORK_GATE.approachX, y: WORK_GATE.approachY },
-      houseTierRef.current
-    );
-    pet.state = 'WALKING_TO_OBJECT';
-    pet.bubbleText = 'Indo até o portão da cidade...';
-    pet.bubbleKind = 'thought';
-    pet.bubbleTimer = 3.2;
-    lastSpokenBubbleRef.current = pet.bubbleText;
+    enqueueActionRef.current({
+      kind: 'city_gate',
+      label: 'Ir ao Portão',
+      emoji: '🏙️',
+      targetPoint: { x: WORK_GATE.approachX, y: WORK_GATE.approachY },
+    });
   }, []);
 
   const handleEquipAccessory = useCallback(
@@ -8514,6 +8609,11 @@ export default function App() {
   const handleSelectWorkGig = (gig: WorkGig) => {
     const pet = petRef.current;
     if (pet.state === 'WORKING') return;
+    actionQueueRef.current = [];
+    setActionQueue([]);
+    pet.pendingQueuedActionId = null;
+    activeSinkActionRef.current = null;
+    activeGardenActionRef.current = null;
     const hasFoodInFridge = furnitureRef.current.some(
       (f) => isFridgeFurniture(f.type) && f.foodStock > 0
     );
@@ -8843,12 +8943,12 @@ export default function App() {
     persistPetSnapshot(pet);
   };
 
-  const handleOpenPenaltyGame = useCallback(
-    (ballPos?: { x: number; y: number }) => {
+  const executePenaltyGameOnArrival = useCallback(
+    (ballPos?: { x: number; y: number }): boolean => {
       const pet = petRef.current;
       if (pet.state === 'WORKING') {
         addFloatingNotice(pet.x, pet.y - 28, 'Pet trabalhando agora!', '#D97706');
-        return;
+        return false;
       }
 
       const nowMs = Date.now();
@@ -8874,7 +8974,7 @@ export default function App() {
           setSoccerCooldownBanner(null);
           soccerBannerTimerRef.current = null;
         }, 3600);
-        return;
+        return false;
       }
 
       // Activate 30-min cooldown immediately (even if pet refuses via Free Will)
@@ -8891,11 +8991,12 @@ export default function App() {
       const accepted = rollFreeWillAcceptance();
       if (!accepted) {
         triggerFreeWillRefusal('ball', '⚽ Recusou jogar bola! (Cooldown 30m)');
-        return;
+        return false;
       }
 
       setSelectedFurnitureId(null);
       setPenaltyOpen(true);
+      return true;
     },
     [addFloatingNotice, rollFreeWillAcceptance, triggerFreeWillRefusal]
   );
@@ -8922,6 +9023,33 @@ export default function App() {
     [addFloatingNotice]
   );
 
+  const handleOpenPenaltyGame = useCallback(
+    (ballPos?: { x: number; y: number }, ballId?: string) => {
+      const nowMs = Date.now();
+      const remainingMs =
+        soccerCooldownEndRef.current > nowMs ? soccerCooldownEndRef.current - nowMs : 0;
+      if (remainingMs > 0) {
+        showMinigameCooldownNotice('⚽ Futebol', remainingMs, ballPos);
+        return;
+      }
+      const ball = ballId
+        ? furnitureRef.current.find((f) => f.id === ballId)
+        : furnitureRef.current.find((f) => f.type === 'ball');
+      if (!ball) {
+        executePenaltyGameOnArrival(ballPos);
+        return;
+      }
+      enqueueActionRef.current({
+        kind: 'play_ball_penalty',
+        label: 'Jogar Bola',
+        emoji: '⚽',
+        targetPoint: getApproachPoint(ball, houseTierRef.current),
+        furnitureId: ball.id,
+      });
+    },
+    [executePenaltyGameOnArrival, showMinigameCooldownNotice]
+  );
+
   const tryOpenLocalMinigame = useCallback(
     (
       opts: {
@@ -8933,18 +9061,18 @@ export default function App() {
         openModal: () => void;
       },
       pos?: { x: number; y: number }
-    ) => {
+    ): boolean => {
       const pet = petRef.current;
       if (pet.state === 'WORKING') {
         addFloatingNotice(pet.x, pet.y - 28, 'Pet trabalhando agora!', '#D97706');
-        return;
+        return false;
       }
       const nowMs = Date.now();
       const remainingMs =
         opts.cooldownRef.current > nowMs ? opts.cooldownRef.current - nowMs : 0;
       if (remainingMs > 0) {
         showMinigameCooldownNotice(opts.label, remainingMs, pos);
-        return;
+        return false;
       }
 
       // Activate 30-min real-time cooldown immediately (even if pet refuses via Free Will)
@@ -8959,26 +9087,27 @@ export default function App() {
       setSoccerCooldownBanner(null);
       if (!rollFreeWillAcceptance()) {
         triggerFreeWillRefusal(opts.freeWillKey, opts.refusalBanner);
-        return;
+        return false;
       }
       setSelectedFurnitureId(null);
       opts.openModal();
+      return true;
     },
     [addFloatingNotice, rollFreeWillAcceptance, showMinigameCooldownNotice, triggerFreeWillRefusal]
   );
 
   const startLakeFishing = useCallback(
-    (pos?: { x: number; y: number }) => {
+    (pos?: { x: number; y: number }): boolean => {
       if (!hasFishingKitRef.current) {
         const msg = 'Compre o Kit de Pesca na Loja (95 moedas) para pescar no lago!';
         addFloatingNotice(pos?.x ?? 1142.5, (pos?.y ?? 262.5) - 20, `🔒 ${msg}`, '#0284C7');
         showKitNoticeBanner(`🎣 ${msg}`);
-        return;
+        return false;
       }
       const pet = petRef.current;
       if (pet.state === 'WORKING') {
         addFloatingNotice(pet.x, pet.y - 28, 'Pet trabalhando agora!', '#D97706');
-        return;
+        return false;
       }
       if (pet.energy < 20) {
         addFloatingNotice(
@@ -8987,7 +9116,7 @@ export default function App() {
           '⚡ Energia baixa para pescar (mín. 20%)',
           '#DC2626'
         );
-        return;
+        return false;
       }
 
       setLakeActionOpen(false);
@@ -8996,7 +9125,7 @@ export default function App() {
       // Free Will rule (with Pity System) BEFORE deducting energy
       if (!rollFreeWillAcceptance()) {
         triggerFreeWillRefusal('fishing', '🎣 Recusou pescar agora!');
-        return;
+        return false;
       }
 
       pet.secondsWithoutAttention = 0;
@@ -9007,6 +9136,7 @@ export default function App() {
       setFishingOpen(true);
       setHudStats((prev) => ({ ...prev, energy: pet.energy }));
       persistPetSnapshot(pet);
+      return true;
     },
     [
       addFloatingNotice,
@@ -9018,10 +9148,30 @@ export default function App() {
   );
 
   const handleOpenFishingGame = useCallback(
-    (pos?: { x: number; y: number }) => {
-      startLakeFishing(pos);
+    (pos?: { x: number; y: number }, rodId?: string) => {
+      if (!hasFishingKitRef.current) {
+        const msg = 'Compre o Kit de Pesca na Loja (95 moedas) para pescar no lago!';
+        addFloatingNotice(pos?.x ?? 1142.5, (pos?.y ?? 262.5) - 20, `🔒 ${msg}`, '#0284C7');
+        showKitNoticeBanner(`🎣 ${msg}`);
+        return;
+      }
+      if (lakeActionOpenRef.current || activeSceneRef.current === 'park') {
+        startLakeFishing(pos);
+        return;
+      }
+      const rod = rodId ? furnitureRef.current.find((f) => f.id === rodId) : null;
+      const targetPt = rod
+        ? getApproachPoint(rod, houseTierRef.current)
+        : getPondApproachPoint(petRef.current, houseTierRef.current);
+      enqueueActionRef.current({
+        kind: 'lake_fish',
+        label: 'Pescar',
+        emoji: '🎣',
+        targetPoint: targetPt,
+        furnitureId: rod?.id,
+      });
     },
-    [startLakeFishing]
+    [addFloatingNotice, showKitNoticeBanner, startLakeFishing]
   );
 
   const handleLakeSwim = useCallback(() => {
@@ -9224,8 +9374,8 @@ export default function App() {
     [addFloatingNotice, applyFishCatchBaseRewards, persistPetSnapshot]
   );
 
-  const handleOpenBasketballGame = useCallback(
-    (pos?: { x: number; y: number }) =>
+  const executeBasketballGameOnArrival = useCallback(
+    (pos?: { x: number; y: number }): boolean =>
       tryOpenLocalMinigame(
         {
           cooldownRef: basketballCooldownEndRef,
@@ -9238,6 +9388,33 @@ export default function App() {
         pos
       ),
     [tryOpenLocalMinigame]
+  );
+
+  const handleOpenBasketballGame = useCallback(
+    (pos?: { x: number; y: number }, hoopId?: string) => {
+      const nowMs = Date.now();
+      const remainingMs =
+        basketballCooldownEndRef.current > nowMs ? basketballCooldownEndRef.current - nowMs : 0;
+      if (remainingMs > 0) {
+        showMinigameCooldownNotice('🏀 Basquete', remainingMs, pos);
+        return;
+      }
+      const hoop = hoopId
+        ? furnitureRef.current.find((f) => f.id === hoopId)
+        : furnitureRef.current.find((f) => f.type === 'basketball_hoop');
+      if (!hoop) {
+        executeBasketballGameOnArrival(pos);
+        return;
+      }
+      enqueueActionRef.current({
+        kind: 'play_basketball',
+        label: 'Jogar Basquete',
+        emoji: '🏀',
+        targetPoint: getApproachPoint(hoop, houseTierRef.current),
+        furnitureId: hoop.id,
+      });
+    },
+    [executeBasketballGameOnArrival, showMinigameCooldownNotice]
   );
 
   const handleBasketballComplete = (result: { baskets: number; totalShots: number }) => {
@@ -9268,14 +9445,14 @@ export default function App() {
   };
 
   const activeArcadeIdRef = useRef<string | null>(null);
-  const handleOpenFlappyGame = useCallback(
-    (pos?: { x: number; y: number }, arcadeId?: string) => {
+  const executeFlappyGameOnArrival = useCallback(
+    (pos?: { x: number; y: number }, arcadeId?: string): boolean => {
       const arcade = arcadeId
         ? furnitureRef.current.find((f) => f.id === arcadeId)
         : furnitureRef.current.find((f) => f.type === 'arcade_cabinet');
       if (arcade?.isBroken) {
         addFloatingNotice(arcade.x, arcade.y - 28, 'Fliperama quebrado! Conserte antes.', '#DC2626');
-        return;
+        return false;
       }
       if (houseBillStateRef.current.powerWaterCut) {
         addFloatingNotice(
@@ -9284,10 +9461,10 @@ export default function App() {
           'Luz cortada! Pague a conta no Correio!',
           '#DC2626'
         );
-        return;
+        return false;
       }
       activeArcadeIdRef.current = arcade?.id ?? null;
-      tryOpenLocalMinigame(
+      return tryOpenLocalMinigame(
         {
           cooldownRef: arcadeCooldownEndRef,
           storageKey: STORAGE_KEYS.ARCADE_COOLDOWN_END,
@@ -9300,6 +9477,46 @@ export default function App() {
       );
     },
     [addFloatingNotice, tryOpenLocalMinigame]
+  );
+
+  const handleOpenFlappyGame = useCallback(
+    (pos?: { x: number; y: number }, arcadeId?: string) => {
+      const arcade = arcadeId
+        ? furnitureRef.current.find((f) => f.id === arcadeId)
+        : furnitureRef.current.find((f) => f.type === 'arcade_cabinet');
+      if (arcade?.isBroken) {
+        handleOpenRepairChoice(arcade.id);
+        return;
+      }
+      if (houseBillStateRef.current.powerWaterCut) {
+        addFloatingNotice(
+          petRef.current.x,
+          petRef.current.y - 28,
+          'Luz cortada! Pague a conta no Correio!',
+          '#DC2626'
+        );
+        return;
+      }
+      const nowMs = Date.now();
+      const remainingMs =
+        arcadeCooldownEndRef.current > nowMs ? arcadeCooldownEndRef.current - nowMs : 0;
+      if (remainingMs > 0) {
+        showMinigameCooldownNotice('🕹️ Fliperama', remainingMs, pos);
+        return;
+      }
+      if (!arcade) {
+        executeFlappyGameOnArrival(pos, arcadeId);
+        return;
+      }
+      enqueueActionRef.current({
+        kind: 'play_arcade',
+        label: 'Fliperama',
+        emoji: '🕹️',
+        targetPoint: getApproachPoint(arcade, houseTierRef.current),
+        furnitureId: arcade.id,
+      });
+    },
+    [addFloatingNotice, executeFlappyGameOnArrival, handleOpenRepairChoice, showMinigameCooldownNotice]
   );
 
   const handleFlappyComplete = (result: { score: number; coinsEarned: number }) => {
@@ -9349,37 +9566,27 @@ export default function App() {
     setFlappyOpen(false);
   };
 
-  const handlePlayInstrumentSolo = useCallback(
-    (furnitureId: string) => {
-      const item = furnitureRef.current.find((f) => f.id === furnitureId);
-      if (!item || !isInstrumentFurniture(item.type)) return;
-      const pet = petRef.current;
-      if (pet.state === 'WORKING') {
-        addFloatingNotice(pet.x, pet.y - 28, 'Pet trabalhando agora!', '#D97706');
-        return;
-      }
-      lastDirectPetContactAtRef.current = Date.now();
-      pet.secondsWithoutAttention = 0;
-      sendPetToPlayMusic(pet, item);
-      soundFx.playPlace();
-      addFloatingNotice(
-        item.x,
-        item.y - 26,
-        `🎶 Tocando ${FURNITURE_CATALOG[item.type].shortName} sozinho!`,
-        '#7C3AED'
-      );
-      setSelectedFurnitureId(null);
-    },
-    [addFloatingNotice]
-  );
+  const handlePlayInstrumentSolo = useCallback((furnitureId: string) => {
+    const item = furnitureRef.current.find((f) => f.id === furnitureId);
+    if (!item || !isInstrumentFurniture(item.type)) return;
+    const family = getInstrumentFamily(item.type);
+    const emoji = family === 'drums' ? '🥁' : family === 'keyboard' ? '🎹' : '🎸';
+    enqueueActionRef.current({
+      kind: 'play_instrument_solo',
+      label: `Tocar ${FURNITURE_CATALOG[item.type].shortName}`,
+      emoji,
+      targetPoint: getApproachPoint(item, houseTierRef.current),
+      furnitureId: item.id,
+    });
+  }, []);
 
-  const handleOpenInstrumentRhythm = useCallback(
-    (furnitureId: string, pos?: { x: number; y: number }) => {
+  const executeInstrumentRhythmOnArrival = useCallback(
+    (furnitureId: string, pos?: { x: number; y: number }): boolean => {
       const item = furnitureRef.current.find((f) => f.id === furnitureId);
-      if (!item || !isInstrumentFurniture(item.type)) return;
+      if (!item || !isInstrumentFurniture(item.type)) return false;
       const family = getInstrumentFamily(item.type);
       const shortName = FURNITURE_CATALOG[item.type].shortName;
-      tryOpenLocalMinigame(
+      return tryOpenLocalMinigame(
         {
           cooldownRef: guitarCooldownEndRef,
           storageKey: STORAGE_KEYS.GUITAR_COOLDOWN_END,
@@ -9397,6 +9604,31 @@ export default function App() {
       );
     },
     [tryOpenLocalMinigame]
+  );
+
+  const handleOpenInstrumentRhythm = useCallback(
+    (furnitureId: string, pos?: { x: number; y: number }) => {
+      const item = furnitureRef.current.find((f) => f.id === furnitureId);
+      if (!item || !isInstrumentFurniture(item.type)) return;
+      const shortName = FURNITURE_CATALOG[item.type].shortName;
+      const nowMs = Date.now();
+      const remainingMs =
+        guitarCooldownEndRef.current > nowMs ? guitarCooldownEndRef.current - nowMs : 0;
+      if (remainingMs > 0) {
+        showMinigameCooldownNotice(`🎶 ${shortName}`, remainingMs, pos ?? { x: item.x, y: item.y });
+        return;
+      }
+      const family = getInstrumentFamily(item.type);
+      const emoji = family === 'drums' ? '🥁' : family === 'keyboard' ? '🎹' : '🎸';
+      enqueueActionRef.current({
+        kind: 'play_instrument_rhythm',
+        label: `Ritmo ${shortName}`,
+        emoji,
+        targetPoint: getApproachPoint(item, houseTierRef.current),
+        furnitureId: item.id,
+      });
+    },
+    [showMinigameCooldownNotice]
   );
 
   const handleRhythmComplete = useCallback(
@@ -9611,6 +9843,1083 @@ export default function App() {
     setPenaltyOpen(false);
   };
 
+  // --- The Sims-Style Action Queue Engine & Physical Walk-Before-Act ---
+  const resolveTargetPointForQueueItem = useCallback((item: QueuedActionItem): Vec2 | null => {
+    const tier = houseTierRef.current;
+    if (item.kind === 'city_gate') {
+      return { x: WORK_GATE.approachX, y: WORK_GATE.approachY };
+    }
+    if (item.kind === 'open_lake' || (item.kind === 'lake_fish' && !item.furnitureId)) {
+      return getPondApproachPoint(petRef.current, tier);
+    }
+    if (item.kind === 'clean_mess') {
+      const mess = messesRef.current.find((m) => m.id === item.messId);
+      return mess ? { x: mess.x, y: mess.y + 18 } : null;
+    }
+    if (
+      item.kind === 'water_plot' ||
+      item.kind === 'harvest_plot' ||
+      item.kind === 'plant_plot_picker' ||
+      item.kind === 'plant_plot_seed'
+    ) {
+      const plot = gardenPlotsRef.current.find((p) => p.id === item.plotId);
+      return plot ? { x: plot.x, y: plot.y + 38 } : null;
+    }
+    if (item.furnitureId) {
+      const furn = furnitureRef.current.find((f) => f.id === item.furnitureId);
+      return furn ? getApproachPoint(furn, tier) : null;
+    }
+    return item.targetPoint;
+  }, []);
+
+  const isPetBusyForQueueStart = useCallback((pet: PetState): boolean => {
+    if (
+      pet.state === 'SLEEPING' ||
+      pet.state === 'BATHING' ||
+      pet.state === 'USING_TOILET' ||
+      pet.state === 'EATING' ||
+      pet.state === 'PLAYING_MUSIC' ||
+      pet.state === 'PLAYING_BALL' ||
+      pet.state === 'BROWSING' ||
+      pet.state === 'INSPIRING' ||
+      pet.state === 'PAINTING' ||
+      pet.state === 'HARVESTING_GARDEN' ||
+      pet.state === 'WASHING_SINK' ||
+      pet.state === 'GARDENING' ||
+      pet.state === 'WRITING_DIARY'
+    ) {
+      return true;
+    }
+    if (
+      pet.state === 'WALKING_TO_OBJECT' &&
+      (Boolean(pet.pendingQueuedActionId) ||
+        pet.hunger <= 0 ||
+        (pet.bathroomUrgency ?? 0) >= 82)
+    ) {
+      return true;
+    }
+    return false;
+  }, []);
+
+  const advanceActionQueue = useCallback(() => {
+    const rest = actionQueueRef.current.slice(1);
+    actionQueueRef.current = rest;
+    setActionQueue(rest);
+    petRef.current.pendingQueuedActionId = null;
+    activeSinkActionRef.current = null;
+    activeGardenActionRef.current = null;
+  }, []);
+  advanceActionQueueRef.current = advanceActionQueue;
+
+  const startQueuedItem = useCallback(
+    (item: QueuedActionItem) => {
+      const pet = petRef.current;
+      if (pet.state === 'WORKING' || petCityLocationRef.current !== 'home') return;
+      const targetPt = resolveTargetPointForQueueItem(item);
+      if (!targetPt) {
+        advanceActionQueue();
+        return;
+      }
+
+      const updatedQueue = actionQueueRef.current.map((q) =>
+        q.id === item.id ? { ...q, targetPoint: targetPt, phase: 'walking' as const } : q
+      );
+      actionQueueRef.current = updatedQueue;
+      setActionQueue(updatedQueue);
+
+      pet.sleepMode = undefined;
+      pet.sleepEndTime = undefined;
+      pet.sleepTargetEnergy = undefined;
+      pet.activeComputerActivity = null;
+      pet.interactionPauseTimer = 0;
+      pet.secondsWithoutAttention = 0;
+      returningHomeFromGateRef.current = false;
+      pet.targetFurnitureId = item.furnitureId ?? null;
+      pet.targetPlotId = item.plotId ?? null;
+
+      const dist = Math.hypot(pet.x - targetPt.x, pet.y - targetPt.y);
+      if (dist <= 20) {
+        pet.pendingQueuedActionId = null;
+        pet.path = [];
+        pet.vx = 0;
+        pet.vy = 0;
+        handleQueuedItemArrivedRef.current(item.id);
+        return;
+      }
+
+      pet.pendingQueuedActionId = item.id;
+      pet.path = findPath(pet, targetPt, houseTierRef.current);
+      pet.state = 'WALKING_TO_OBJECT';
+      pet.bubbleText = `Indo: ${item.label}...`;
+      pet.bubbleKind = 'thought';
+      pet.bubbleTimer = 2.6;
+      lastSpokenBubbleRef.current = pet.bubbleText;
+    },
+    [advanceActionQueue, resolveTargetPointForQueueItem]
+  );
+
+  const handleQueuedItemArrived = useCallback(
+    (actionId: string) => {
+      const idx = actionQueueRef.current.findIndex((q) => q.id === actionId);
+      if (idx === -1) return;
+      const item = actionQueueRef.current[idx];
+      const pet = petRef.current;
+
+      const nextQueue = actionQueueRef.current.map((q) =>
+        q.id === actionId ? { ...q, phase: 'acting' as const } : q
+      );
+      actionQueueRef.current = nextQueue;
+      setActionQueue(nextQueue);
+
+      pet.pendingQueuedActionId = null;
+      pet.interactionPauseTimer = 0;
+      pet.secondsWithoutAttention = 0;
+      lastDirectPetContactAtRef.current = Date.now();
+
+      switch (item.kind) {
+        case 'use_toilet': {
+          const furn = furnitureRef.current.find(
+            (f) => f.id === item.furnitureId && isToiletFurniture(f.type)
+          );
+          if (!furn) {
+            advanceActionQueue();
+            return;
+          }
+          if (furn.isBroken) {
+            openRepairModalImmediate(furn.id, 'choice');
+            return;
+          }
+          if (houseBillStateRef.current.powerWaterCut && isBlockedByUtilityCut(furn.type)) {
+            addFloatingNotice(furn.x, furn.y - 26, 'Água cortada! Pague no Correio!', '#DC2626');
+            advanceActionQueue();
+            return;
+          }
+          const now = Date.now();
+          const prevSpam = bathroomSpamTrackerRef.current;
+          const nextSpamCount = now - prevSpam.lastAt < 45_000 ? prevSpam.count + 1 : 1;
+          bathroomSpamTrackerRef.current = { count: nextSpamCount, lastAt: now };
+          if (nextSpamCount >= 3) {
+            unlockAchievement('ach_banheiro_spam');
+          }
+          pet.targetFurnitureId = furn.id;
+          pet.targetPlotId = null;
+          pet.state = 'USING_TOILET';
+          pet.stateTimer = 4.2;
+          pet.bubbleText = '...';
+          pet.bubbleKind = 'thought';
+          pet.bubbleTimer = 2.4;
+          setHudStats((prev) => ({ ...prev, state: pet.state }));
+          return;
+        }
+        case 'take_bath': {
+          const furn = furnitureRef.current.find(
+            (f) => f.id === item.furnitureId && isBathFixtureFurniture(f.type)
+          );
+          if (!furn) {
+            advanceActionQueue();
+            return;
+          }
+          if (furn.isBroken) {
+            openRepairModalImmediate(furn.id, 'choice');
+            return;
+          }
+          if (houseBillStateRef.current.powerWaterCut && isBlockedByUtilityCut(furn.type)) {
+            addFloatingNotice(furn.x, furn.y - 26, 'Luz/Água cortada! Pague no Correio!', '#DC2626');
+            advanceActionQueue();
+            return;
+          }
+          const now = Date.now();
+          const prevSpam = bathroomSpamTrackerRef.current;
+          const nextSpamCount = now - prevSpam.lastAt < 45_000 ? prevSpam.count + 1 : 1;
+          bathroomSpamTrackerRef.current = { count: nextSpamCount, lastAt: now };
+          if (nextSpamCount >= 3) {
+            unlockAchievement('ach_banheiro_spam');
+          }
+          dirtySinceAtRef.current = null;
+          if (screenApproachRef.current?.reason === 'dirty_bath_fourth_wall') {
+            dismissScreenApproach();
+          }
+          const isTub =
+            furn.type === 'ofuro' ||
+            furn.type === 'bathtub' ||
+            furn.type === 'bathtub_hydro';
+          soundFx.playBathWater(isTub ? 'tub' : 'shower');
+          pet.targetFurnitureId = furn.id;
+          pet.targetPlotId = null;
+          pet.state = 'BATHING';
+          pet.stateTimer = isTub ? 4.2 : 3.4;
+          pet.bubbleText =
+            furn.type === 'ofuro'
+              ? 'Que Spa quentinho e relaxante...'
+              : isTub
+                ? 'Banho de banheira!!'
+                : 'Tomando um banho caprichado!';
+          pet.bubbleKind = 'thought';
+          pet.bubbleTimer = 3.6;
+          setHudStats((prev) => ({ ...prev, state: pet.state }));
+          return;
+        }
+        case 'sleep_bed': {
+          const bed = furnitureRef.current.find(
+            (f) => f.id === item.furnitureId && isBedFurniture(f.type)
+          );
+          if (!bed) {
+            advanceActionQueue();
+            return;
+          }
+          const mode = item.sleepMode ?? 'nap';
+          const targetEnergy = mode === 'nap' ? Math.min(100, pet.energy + 38) : 100;
+          const durationSec =
+            mode === 'nap' ? 30 : Math.max(45, ((100 - pet.energy) / 100) * 210);
+          pet.targetFurnitureId = bed.id;
+          pet.targetPlotId = null;
+          pet.sleepMode = mode;
+          pet.sleepTargetEnergy = targetEnergy;
+          pet.sleepEndTime = Date.now() + durationSec * 1000;
+          pet.state = 'SLEEPING';
+          pet.stateTimer = durationSec;
+          pet.bubbleText = 'Zzz...';
+          pet.bubbleKind = 'thought';
+          pet.bubbleTimer = 3.2;
+          soundFx.playPlace();
+          setHudStats((prev) => ({ ...prev, state: pet.state }));
+          persistPetSnapshot(pet);
+          return;
+        }
+        case 'wash_hands': {
+          const sink = furnitureRef.current.find(
+            (f) => f.id === item.furnitureId && f.type === 'kitchen_sink'
+          );
+          if (!sink) {
+            advanceActionQueue();
+            return;
+          }
+          if (sink.isBroken) {
+            openRepairModalImmediate(sink.id, 'choice');
+            return;
+          }
+          activeSinkActionRef.current = 'hands';
+          pet.targetFurnitureId = sink.id;
+          pet.targetPlotId = null;
+          pet.state = 'WASHING_SINK';
+          pet.stateTimer = 1.9;
+          soundFx.playWater();
+          spawnParticleBurst(sink.x, sink.y - 8, 'water', 6);
+          pet.bubbleText = '🧼 Lavando as patinhas na pia...';
+          pet.bubbleKind = 'thought';
+          pet.bubbleTimer = 2.2;
+          setHudStats((prev) => ({ ...prev, state: pet.state }));
+          return;
+        }
+        case 'wash_dishes': {
+          const sink = furnitureRef.current.find(
+            (f) => f.id === item.furnitureId && f.type === 'kitchen_sink'
+          );
+          if (!sink || dirtyDishesRef.current <= 0) {
+            advanceActionQueue();
+            return;
+          }
+          if (sink.isBroken) {
+            openRepairModalImmediate(sink.id, 'choice');
+            return;
+          }
+          const accepted = rollFreeWillAcceptance(true, 'dishes');
+          if (!accepted) {
+            triggerFreeWillRefusal('dishes', '🍽️ Recusou lavar a louça!');
+            advanceActionQueue();
+            return;
+          }
+          activeSinkActionRef.current = 'dishes';
+          pet.targetFurnitureId = sink.id;
+          pet.targetPlotId = null;
+          pet.state = 'WASHING_SINK';
+          pet.stateTimer = 2.5;
+          soundFx.playWater();
+          spawnParticleBurst(sink.x, sink.y - 8, 'water', 8);
+          pet.bubbleText = '🍽️ Lavando a louça na pia...';
+          pet.bubbleKind = 'thought';
+          pet.bubbleTimer = 2.6;
+          setHudStats((prev) => ({ ...prev, state: pet.state }));
+          return;
+        }
+        case 'open_fridge': {
+          const fridge = furnitureRef.current.find(
+            (f) => f.id === item.furnitureId && isFridgeFurniture(f.type)
+          );
+          if (!fridge) {
+            advanceActionQueue();
+            return;
+          }
+          if (fridge.isBroken) {
+            openRepairModalImmediate(fridge.id, 'choice');
+            return;
+          }
+          openFridgeModalImmediate(fridge.id);
+          return;
+        }
+        case 'serve_food': {
+          if (item.furnitureId && item.foodId) {
+            handleServeFoodFromFridge(item.foodId, item.furnitureId);
+          }
+          advanceActionQueue();
+          return;
+        }
+        case 'cook_stove': {
+          const stove = furnitureRef.current.find(
+            (f) => f.id === item.furnitureId && isStoveFurniture(f.type)
+          );
+          if (!stove) {
+            advanceActionQueue();
+            return;
+          }
+          if (stove.isBroken) {
+            openRepairModalImmediate(stove.id, 'choice');
+            return;
+          }
+          setCookingStoveId(stove.id);
+          return;
+        }
+        case 'water_plot': {
+          const plot = gardenPlotsRef.current.find((p) => p.id === item.plotId);
+          if (!plot || !plot.seed || plot.watered || plot.stage >= 3) {
+            advanceActionQueue();
+            return;
+          }
+          activeGardenActionRef.current = { mode: 'water' };
+          pet.targetPlotId = plot.id;
+          pet.targetFurnitureId = null;
+          pet.state = 'GARDENING';
+          pet.stateTimer = 1.6;
+          soundFx.playWater();
+          spawnParticleBurst(plot.x, plot.y - 6, 'water', 6);
+          pet.bubbleText = '💧 Regando o canteiro...';
+          pet.bubbleKind = 'thought';
+          pet.bubbleTimer = 2.0;
+          setHudStats((prev) => ({ ...prev, state: pet.state }));
+          return;
+        }
+        case 'harvest_plot': {
+          const plot = gardenPlotsRef.current.find((p) => p.id === item.plotId);
+          if (!plot || !plot.seed || plot.stage < 3) {
+            advanceActionQueue();
+            return;
+          }
+          pet.targetPlotId = plot.id;
+          pet.targetFurnitureId = null;
+          pet.state = 'HARVESTING_GARDEN';
+          pet.stateTimer = 1.9;
+          pet.bubbleText =
+            plot.seed === 'sunflower' ? 'Admirando o girassol...' : 'Colhendo da horta!';
+          pet.bubbleKind = 'thought';
+          pet.bubbleTimer = 2.2;
+          setHudStats((prev) => ({ ...prev, state: pet.state }));
+          return;
+        }
+        case 'plant_plot_picker': {
+          const plot = gardenPlotsRef.current.find((p) => p.id === item.plotId);
+          if (!plot || plot.seed) {
+            advanceActionQueue();
+            return;
+          }
+          if (!hasGardeningKitRef.current) {
+            const msg = 'Compre o Kit de Jardinagem na Loja de Móveis & Ferramentas (Cidade)';
+            addFloatingNotice(plot.x, plot.y - 26, `🌱 ${msg}`, '#D97706');
+            showKitNoticeBanner(`🌱 ${msg}`);
+            advanceActionQueue();
+            return;
+          }
+          setSeedPickerPlotId(plot.id);
+          return;
+        }
+        case 'plant_plot_seed': {
+          const plot = gardenPlotsRef.current.find((p) => p.id === item.plotId);
+          if (!plot || plot.seed || !item.seedType || !hasGardeningKitRef.current) {
+            advanceActionQueue();
+            return;
+          }
+          activeGardenActionRef.current = { mode: 'plant_seed', seedType: item.seedType };
+          pet.targetPlotId = plot.id;
+          pet.targetFurnitureId = null;
+          pet.state = 'GARDENING';
+          pet.stateTimer = 1.6;
+          soundFx.playWater();
+          spawnParticleBurst(plot.x, plot.y - 6, 'water', 5);
+          pet.bubbleText = '🌱 Plantando na horta...';
+          pet.bubbleKind = 'thought';
+          pet.bubbleTimer = 2.0;
+          setHudStats((prev) => ({ ...prev, state: pet.state }));
+          return;
+        }
+        case 'water_indoor_pot': {
+          const pot = furnitureRef.current.find(
+            (f) => f.id === item.furnitureId && isIndoorPotFurniture(f.type)
+          );
+          if (!pot) {
+            advanceActionQueue();
+            return;
+          }
+          const now = Date.now();
+          const cooldownEnd = indoorPotCooldownRef.current[pot.id] ?? 0;
+          if (now < cooldownEnd) {
+            const secs = Math.max(1, Math.ceil((cooldownEnd - now) / 1000));
+            addFloatingNotice(pot.x, pot.y - 24, `💧 Vaso já regado (${secs}s)`, '#0284C7');
+            advanceActionQueue();
+            return;
+          }
+          activeGardenActionRef.current = { mode: 'water_pot' };
+          pet.targetFurnitureId = pot.id;
+          pet.targetPlotId = null;
+          pet.state = 'GARDENING';
+          pet.stateTimer = 1.4;
+          soundFx.playWater();
+          spawnParticleBurst(pot.x, pot.y - 6, 'water', 5);
+          pet.bubbleText = '🌸 Cuidando da plantinha...';
+          pet.bubbleKind = 'thought';
+          pet.bubbleTimer = 2.0;
+          setHudStats((prev) => ({ ...prev, state: pet.state }));
+          return;
+        }
+        case 'pc_research': {
+          if (item.furnitureId) {
+            void executePcResearchOnArrival(item.furnitureId);
+          } else {
+            advanceActionQueue();
+          }
+          return;
+        }
+        case 'watch_tv': {
+          const tv = furnitureRef.current.find(
+            (f) => f.id === item.furnitureId && isTvFurniture(f.type)
+          );
+          if (!tv) {
+            advanceActionQueue();
+            return;
+          }
+          if (tv.isBroken) {
+            openRepairModalImmediate(tv.id, 'choice');
+            return;
+          }
+          if (houseBillStateRef.current.powerWaterCut && isBlockedByUtilityCut(tv.type)) {
+            addFloatingNotice(tv.x, tv.y - 28, '⚡ Luz cortada! Pague a conta.', '#DC2626');
+            advanceActionQueue();
+            return;
+          }
+          setTvChannelModalId(tv.id);
+          return;
+        }
+        case 'play_instrument_solo': {
+          const inst = furnitureRef.current.find(
+            (f) => f.id === item.furnitureId && isInstrumentFurniture(f.type)
+          );
+          if (!inst) {
+            advanceActionQueue();
+            return;
+          }
+          pet.targetFurnitureId = inst.id;
+          pet.targetPlotId = null;
+          pet.activeComputerActivity = null;
+          pet.state = 'PLAYING_MUSIC';
+          pet.stateTimer = 7.4;
+          pet.boredom = Math.max(0, pet.boredom - 18);
+          pet.bubbleText = '🎵';
+          pet.bubbleKind = 'icon';
+          pet.bubbleTimer = 7.0;
+          soundFx.playPlace();
+          addFloatingNotice(
+            inst.x,
+            inst.y - 26,
+            `🎶 Tocando ${FURNITURE_CATALOG[inst.type].shortName} sozinho!`,
+            '#7C3AED'
+          );
+          setHudStats((prev) => ({ ...prev, state: pet.state }));
+          return;
+        }
+        case 'play_instrument_rhythm': {
+          if (!item.furnitureId || !executeInstrumentRhythmOnArrival(item.furnitureId, item.targetPoint)) {
+            advanceActionQueue();
+          }
+          return;
+        }
+        case 'open_bookshelf': {
+          const shelf = furnitureRef.current.find(
+            (f) => f.id === item.furnitureId && isBookshelfFurniture(f.type)
+          );
+          if (!shelf) {
+            advanceActionQueue();
+            return;
+          }
+          setBookshelfModalId(shelf.id);
+          return;
+        }
+        case 'open_easel': {
+          const easel = furnitureRef.current.find(
+            (f) => f.id === item.furnitureId && f.type === 'easel'
+          );
+          if (!easel) {
+            advanceActionQueue();
+            return;
+          }
+          setEaselModalOpen(true);
+          return;
+        }
+        case 'paint_collab': {
+          executeCollabPaintOnArrival();
+          return;
+        }
+        case 'paint_solo': {
+          executeSoloPaintOnArrival();
+          return;
+        }
+        case 'open_diary': {
+          const diary = furnitureRef.current.find(
+            (f) => f.id === item.furnitureId && f.type === 'diary'
+          );
+          if (!diary) {
+            advanceActionQueue();
+            return;
+          }
+          setDiaryModal({ open: true, furnitureId: diary.id, phase: 'choice' });
+          return;
+        }
+        case 'play_ball_penalty': {
+          if (!executePenaltyGameOnArrival(item.targetPoint)) {
+            advanceActionQueue();
+          }
+          return;
+        }
+        case 'play_basketball': {
+          if (!executeBasketballGameOnArrival(item.targetPoint)) {
+            advanceActionQueue();
+          }
+          return;
+        }
+        case 'play_arcade': {
+          if (!executeFlappyGameOnArrival(item.targetPoint, item.furnitureId)) {
+            advanceActionQueue();
+          }
+          return;
+        }
+        case 'open_lake': {
+          setLakeActionOpen(true);
+          return;
+        }
+        case 'lake_fish': {
+          if (!startLakeFishing(item.targetPoint)) {
+            advanceActionQueue();
+          }
+          return;
+        }
+        case 'repair_furniture': {
+          const furn = furnitureRef.current.find((f) => f.id === item.furnitureId);
+          if (!furn || !furn.isBroken) {
+            advanceActionQueue();
+            return;
+          }
+          openRepairModalImmediate(furn.id, item.repairMode ?? 'choice');
+          return;
+        }
+        case 'clean_mess': {
+          const mess = messesRef.current.find((m) => m.id === item.messId);
+          if (!mess) {
+            advanceActionQueue();
+            return;
+          }
+          setCleaningMessId(mess.id);
+          return;
+        }
+        case 'city_gate': {
+          gateSwingUntilRef.current = Date.now() + 1400;
+          soundFx.playPlace();
+          setCityMapOpen(true);
+          return;
+        }
+      }
+    },
+    [
+      addFloatingNotice,
+      advanceActionQueue,
+      dismissScreenApproach,
+      executeBasketballGameOnArrival,
+      executeCollabPaintOnArrival,
+      executeFlappyGameOnArrival,
+      executeInstrumentRhythmOnArrival,
+      executePcResearchOnArrival,
+      executePenaltyGameOnArrival,
+      executeSoloPaintOnArrival,
+      handleServeFoodFromFridge,
+      openFridgeModalImmediate,
+      openRepairModalImmediate,
+      persistPetSnapshot,
+      rollFreeWillAcceptance,
+      showKitNoticeBanner,
+      spawnParticleBurst,
+      startLakeFishing,
+      triggerFreeWillRefusal,
+      unlockAchievement,
+    ]
+  );
+  handleQueuedItemArrivedRef.current = handleQueuedItemArrived;
+
+  finishSinkActionRef.current = (sinkId) => {
+    const mode = activeSinkActionRef.current;
+    activeSinkActionRef.current = null;
+    const pet = petRef.current;
+    const item = sinkId ? furnitureRef.current.find((f) => f.id === sinkId) : null;
+    if (mode === 'hands') {
+      pet.hygiene = Math.min(100, (pet.hygiene ?? 100) + 10);
+      soundFx.playWater();
+      if (item) spawnParticleBurst(item.x, item.y - 8, 'water', 8);
+      spawnParticleBurst(pet.x, pet.y - 12, 'water', 6);
+      pet.bubbleText = '🧼 Mãos bem limpinhas! Que frescor!';
+      pet.bubbleKind = 'speech';
+      pet.bubbleTimer = 3.2;
+      lastSpokenBubbleRef.current = pet.bubbleText;
+      addFloatingNotice(item?.x ?? pet.x, (item?.y ?? pet.y) - 26, '+10% Higiene', '#0284C7');
+      if (sinkId) recordFurnitureUsage(sinkId);
+      setHudStats((prev) => ({
+        ...prev,
+        state: pet.state,
+        hygiene: pet.hygiene,
+        mood: describePetMood(pet),
+      }));
+      persistPetSnapshot(pet);
+    } else if (mode === 'dishes') {
+      dirtyDishesRef.current = 0;
+      setDirtyDishes(0);
+      pet.hygiene = Math.max(0, (pet.hygiene ?? 100) - 6);
+      pet.mentalEnergy = Math.max(0, pet.mentalEnergy - 7);
+      soundFx.playWater();
+      if (item) spawnParticleBurst(item.x, item.y - 8, 'water', 10);
+      pet.bubbleText = '🍽️ Pia limpinha! Só sujei um pouco as patas (-6% Higiene).';
+      pet.bubbleKind = 'speech';
+      pet.bubbleTimer = 4.4;
+      lastSpokenBubbleRef.current = pet.bubbleText;
+      pushPetMemory(pet, 'Lavei toda a louça suja na pia da cozinha!');
+      addFloatingNotice(
+        item?.x ?? pet.x,
+        (item?.y ?? pet.y) - 28,
+        'Louça lavada! -6% Higiene · -7% Diversão',
+        '#059669'
+      );
+      if (sinkId) recordFurnitureUsage(sinkId);
+      incrementPersonalityCounter(pet, 'cleaningAndRepairs', 1);
+      completeWish('wash_dishes');
+      setHudStats((prev) => ({
+        ...prev,
+        state: pet.state,
+        hygiene: pet.hygiene,
+        mentalEnergy: pet.mentalEnergy,
+        mood: describePetMood(pet),
+      }));
+      persistPetSnapshot(pet);
+    }
+    advanceActionQueue();
+  };
+
+  finishGardeningActionRef.current = (plotId, potId) => {
+    const action = activeGardenActionRef.current;
+    activeGardenActionRef.current = null;
+    const pet = petRef.current;
+    if (action?.mode === 'water' && plotId) {
+      const plot = gardenPlotsRef.current.find((p) => p.id === plotId);
+      if (plot && plot.seed && !plot.watered && plot.stage < 3) {
+        pet.hygiene = Math.max(0, (pet.hygiene ?? 100) - 5);
+        const remainingMs =
+          Math.max(0.05, 1 - plot.growthProgress) * SEED_CATALOG[plot.seed].growthSeconds * 1000;
+        const growthEndTime = Date.now() + remainingMs;
+        const updated = gardenPlotsRef.current.map((p) =>
+          p.id === plot.id ? { ...p, watered: true, growthEndTime } : p
+        );
+        gardenPlotsRef.current = updated;
+        setGardenPlots(updated);
+        spawnParticleBurst(plot.x, plot.y - 6, 'water', 6);
+        soundFx.playWater();
+        addFloatingNotice(plot.x, plot.y - 24, 'Regado! (-5% Higiene)', '#0284C7');
+        awardSkillXp('jardinagem', 10, plot);
+        if (dailyWishesRef.current.some((w) => w.kind === 'water_plant')) {
+          completeWish('water_plant');
+        } else {
+          completeWish('garden_care');
+        }
+        setHudStats((prev) => ({
+          ...prev,
+          state: pet.state,
+          hygiene: pet.hygiene,
+          mood: describePetMood(pet),
+        }));
+      }
+    } else if (action?.mode === 'plant_seed' && plotId && action.seedType) {
+      handlePlantOwnedSeedOnPlot(plotId, action.seedType);
+    } else if (action?.mode === 'water_pot' && potId) {
+      const pot = furnitureRef.current.find(
+        (f) => f.id === potId && isIndoorPotFurniture(f.type)
+      );
+      if (pot) {
+        const now = Date.now();
+        indoorPotCooldownRef.current[pot.id] = now + 45_000;
+        setIndoorPotTick((t) => t + 1);
+        spawnParticleBurst(pot.x, pot.y - 6, 'water', 7);
+        spawnHeartBurst(pot.x, pot.y - 16, 2);
+        soundFx.playWater();
+        pet.mentalEnergy = Math.min(100, pet.mentalEnergy + 6);
+        pet.boredom = Math.max(0, (pet.boredom ?? 0) - 12);
+        pet.inspiration = Math.min(100, pet.inspiration + 3);
+        pet.affinity = Math.min(100, pet.affinity + 1);
+        pet.happyEyesTimer = Math.max(pet.happyEyesTimer, 2.0);
+        pet.bubbleText = '🌸 A plantinha da sala ficou linda e o ambiente mais fresco!';
+        pet.bubbleKind = 'speech';
+        pet.bubbleTimer = 3.6;
+        lastSpokenBubbleRef.current = pet.bubbleText;
+        triggerHudBubble(pet.bubbleText, 'speech');
+        addFloatingNotice(pot.x, pot.y - 26, '🌸 Vaso cuidado! +6% Diversão · Conforto', '#059669');
+        completeWish('water_plant');
+        setHudStats((prev) => ({
+          ...prev,
+          state: pet.state,
+          mentalEnergy: pet.mentalEnergy,
+          inspiration: pet.inspiration,
+          affinity: pet.affinity,
+          mood: describePetMood(pet),
+        }));
+        persistPetSnapshot(pet);
+      }
+    }
+    advanceActionQueue();
+  };
+
+  const enqueueAction = useCallback(
+    (spec: Omit<QueuedActionItem, 'id' | 'phase' | 'createdAt'>): boolean => {
+      const pet = petRef.current;
+      if (pet.state === 'WORKING') {
+        addFloatingNotice(pet.x, pet.y - 28, 'Pet trabalhando agora!', '#D97706');
+        return false;
+      }
+      if (petCityLocationRef.current !== 'home') {
+        if (spec.kind === 'city_gate') {
+          setCityMapOpen(true);
+          return true;
+        }
+        addFloatingNotice(pet.x, pet.y - 28, 'Chame o pet da cidade primeiro!', '#D97706');
+        return false;
+      }
+
+      const duplicate = actionQueueRef.current.some(
+        (q) =>
+          q.kind === spec.kind &&
+          q.furnitureId === spec.furnitureId &&
+          q.plotId === spec.plotId &&
+          q.messId === spec.messId &&
+          q.seedType === spec.seedType &&
+          q.foodId === spec.foodId
+      );
+      if (duplicate) {
+        addFloatingNotice(spec.targetPoint.x, spec.targetPoint.y - 26, 'Já está na fila!', '#0284C7');
+        return false;
+      }
+
+      const newItem: QueuedActionItem = {
+        ...spec,
+        id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        phase: 'walking',
+        createdAt: Date.now(),
+      };
+      const nextQueue = [...actionQueueRef.current, newItem];
+      actionQueueRef.current = nextQueue;
+      setActionQueue(nextQueue);
+      setSelectedFurnitureId(null);
+      setPetRadialMenu((prev) => (prev.open ? { ...prev, open: false } : prev));
+      soundFx.playPlace();
+
+      if (nextQueue.length === 1 && !isPetBusyForQueueStart(pet)) {
+        startQueuedItem(newItem);
+      } else {
+        addFloatingNotice(
+          spec.targetPoint.x,
+          spec.targetPoint.y - 26,
+          `⏳ Na fila (${nextQueue.length}): ${spec.emoji} ${spec.label}`,
+          '#059669'
+        );
+      }
+      return true;
+    },
+    [addFloatingNotice, isPetBusyForQueueStart, startQueuedItem]
+  );
+  enqueueActionRef.current = enqueueAction;
+
+  const handleCancelQueuedAction = useCallback(
+    (id: string) => {
+      const pet = petRef.current;
+      if (id === '__autonomous__') {
+        pet.state = 'WANDERING';
+        pet.targetFurnitureId = null;
+        pet.targetPlotId = null;
+        pet.pendingQueuedActionId = null;
+        pet.path = [];
+        pet.vx = 0;
+        pet.vy = 0;
+        pet.sleepMode = undefined;
+        pet.sleepEndTime = undefined;
+        pet.sleepTargetEnergy = undefined;
+        pet.activeComputerActivity = null;
+        pet.stateTimer = 0.8;
+        soundFx.playPlace();
+        addFloatingNotice(pet.x, pet.y - 28, '❌ Ação atual cancelada', '#6C6054');
+        setHudStats((prev) => ({ ...prev, state: pet.state }));
+        if (actionQueueRef.current.length > 0) {
+          startQueuedItem(actionQueueRef.current[0]);
+        }
+        return;
+      }
+
+      const idx = actionQueueRef.current.findIndex((q) => q.id === id);
+      if (idx === -1) return;
+      const targetItem = actionQueueRef.current[idx];
+      const nextQueue = actionQueueRef.current.filter((q) => q.id !== id);
+      actionQueueRef.current = nextQueue;
+      setActionQueue(nextQueue);
+      soundFx.playPlace();
+
+      if (idx === 0) {
+        pet.pendingQueuedActionId = null;
+        activeSinkActionRef.current = null;
+        activeGardenActionRef.current = null;
+        pet.path = [];
+        pet.vx = 0;
+        pet.vy = 0;
+        pet.targetFurnitureId = null;
+        pet.targetPlotId = null;
+        pet.sleepMode = undefined;
+        pet.sleepEndTime = undefined;
+        pet.sleepTargetEnergy = undefined;
+        pet.activeComputerActivity = null;
+        if (pet.state !== 'WORKING') {
+          pet.state = 'WANDERING';
+          pet.stateTimer = 0.8;
+        }
+        setHudStats((prev) => ({ ...prev, state: pet.state }));
+        if (nextQueue.length > 0 && !isPetBusyForQueueStart(pet)) {
+          startQueuedItem(nextQueue[0]);
+        }
+      }
+
+      addFloatingNotice(
+        pet.x,
+        pet.y - 28,
+        `❌ Removido: ${targetItem.emoji} ${targetItem.label}`,
+        '#6C6054'
+      );
+    },
+    [addFloatingNotice, isPetBusyForQueueStart, startQueuedItem]
+  );
+
+  // Sync queue lifecycle: advance when acting modal/state finishes, or start next queued action when autonomous task finishes
+  useEffect(() => {
+    if (actionQueue.length === 0) return;
+    const current = actionQueue[0];
+    const pet = petRef.current;
+
+    if (current.phase === 'walking') {
+      const alreadyWalkingThis =
+        pet.state === 'WALKING_TO_OBJECT' && pet.pendingQueuedActionId === current.id;
+      if (!alreadyWalkingThis && !isPetBusyForQueueStart(pet)) {
+        startQueuedItem(current);
+      }
+      return;
+    }
+
+    const isStillActing = (() => {
+      switch (current.kind) {
+        case 'use_toilet':
+          return (
+            pet.state === 'USING_TOILET' ||
+            (repairModal.open && repairModal.furnitureId === current.furnitureId)
+          );
+        case 'take_bath':
+          return (
+            pet.state === 'BATHING' ||
+            (repairModal.open && repairModal.furnitureId === current.furnitureId)
+          );
+        case 'sleep_bed':
+          return pet.state === 'SLEEPING';
+        case 'wash_hands':
+        case 'wash_dishes':
+          return pet.state === 'WASHING_SINK';
+        case 'water_plot':
+        case 'plant_plot_seed':
+        case 'water_indoor_pot':
+          return pet.state === 'GARDENING';
+        case 'harvest_plot':
+          return pet.state === 'HARVESTING_GARDEN';
+        case 'open_fridge':
+          return (
+            Boolean(fridgeModalId) ||
+            (repairModal.open && repairModal.furnitureId === current.furnitureId)
+          );
+        case 'cook_stove':
+          return (
+            Boolean(cookingStoveId) ||
+            Boolean(activeCookingSession) ||
+            (repairModal.open && repairModal.furnitureId === current.furnitureId)
+          );
+        case 'plant_plot_picker':
+          return Boolean(seedPickerPlotId);
+        case 'pc_research':
+          return pet.state === 'BROWSING' || discoveryInFlightRef.current;
+        case 'watch_tv':
+          return (
+            Boolean(tvChannelModalId) ||
+            (repairModal.open && repairModal.furnitureId === current.furnitureId)
+          );
+        case 'play_instrument_solo':
+          return pet.state === 'PLAYING_MUSIC';
+        case 'play_instrument_rhythm':
+          return Boolean(rhythmSession);
+        case 'open_bookshelf':
+          return Boolean(bookshelfModalId);
+        case 'open_easel':
+          return (
+            easelModalOpen ||
+            collabOpen ||
+            pet.state === 'INSPIRING' ||
+            pet.state === 'PAINTING' ||
+            paintInFlightRef.current
+          );
+        case 'paint_collab':
+          return collabOpen;
+        case 'paint_solo':
+          return (
+            pet.state === 'INSPIRING' ||
+            pet.state === 'PAINTING' ||
+            paintInFlightRef.current
+          );
+        case 'open_diary':
+          return diaryModal.open;
+        case 'play_ball_penalty':
+          return penaltyOpen;
+        case 'play_basketball':
+          return basketballOpen;
+        case 'play_arcade':
+          return (
+            flappyOpen ||
+            (repairModal.open && repairModal.furnitureId === current.furnitureId)
+          );
+        case 'open_lake':
+          return lakeActionOpen || fishingOpen;
+        case 'lake_fish':
+          return fishingOpen;
+        case 'repair_furniture':
+          return repairModal.open;
+        case 'clean_mess':
+          return Boolean(cleaningMessId);
+        case 'city_gate':
+          return (
+            cityMapOpen ||
+            petCityLocation !== 'home' ||
+            shopOpen ||
+            workGateOpen ||
+            quickGigOpen
+          );
+        default:
+          return false;
+      }
+    })();
+
+    if (!isStillActing) {
+      advanceActionQueue();
+    }
+  }, [
+    actionQueue,
+    activeCookingSession,
+    advanceActionQueue,
+    basketballOpen,
+    bookshelfModalId,
+    cityMapOpen,
+    cleaningMessId,
+    collabOpen,
+    cookingStoveId,
+    diaryModal.open,
+    easelModalOpen,
+    fishingOpen,
+    flappyOpen,
+    fridgeModalId,
+    hudStats.state,
+    isPetBusyForQueueStart,
+    lakeActionOpen,
+    penaltyOpen,
+    petCityLocation,
+    quickGigOpen,
+    repairModal.furnitureId,
+    repairModal.open,
+    rhythmSession,
+    seedPickerPlotId,
+    shopOpen,
+    startQueuedItem,
+    tvChannelModalId,
+    workGateOpen,
+  ]);
+
+  const topHudQueueItems: TopHudQueueItem[] = (() => {
+    const pet = petRef.current;
+    const autonomousDescriptor = ((): TopHudQueueItem | null => {
+      if (hudStats.state === 'SLEEPING') {
+        return {
+          id: '__autonomous__',
+          label: pet.sleepMode === 'deep' ? 'Dormindo' : 'Cochilando',
+          emoji: '💤',
+          phase: 'acting',
+          isAutonomous: true,
+        };
+      }
+      if (hudStats.state === 'BATHING') {
+        return { id: '__autonomous__', label: 'Tomando Banho', emoji: '🛁', phase: 'acting', isAutonomous: true };
+      }
+      if (hudStats.state === 'USING_TOILET') {
+        return { id: '__autonomous__', label: 'No Banheiro', emoji: '🚽', phase: 'acting', isAutonomous: true };
+      }
+      if (hudStats.state === 'PLAYING_MUSIC') {
+        return { id: '__autonomous__', label: 'Tocando Música', emoji: '🎵', phase: 'acting', isAutonomous: true };
+      }
+      if (hudStats.state === 'PLAYING_BALL') {
+        return { id: '__autonomous__', label: 'Brincando', emoji: '⚽', phase: 'acting', isAutonomous: true };
+      }
+      if (hudStats.state === 'BROWSING') {
+        return { id: '__autonomous__', label: 'No Computador', emoji: '💻', phase: 'acting', isAutonomous: true };
+      }
+      if (hudStats.state === 'INSPIRING' || hudStats.state === 'PAINTING') {
+        return { id: '__autonomous__', label: 'Pintando', emoji: '🎨', phase: 'acting', isAutonomous: true };
+      }
+      if (hudStats.state === 'WRITING_DIARY') {
+        return { id: '__autonomous__', label: 'Escrevendo Diário', emoji: '📔', phase: 'acting', isAutonomous: true };
+      }
+      if (hudStats.state === 'HARVESTING_GARDEN') {
+        return { id: '__autonomous__', label: 'Colhendo Horta', emoji: '🧺', phase: 'acting', isAutonomous: true };
+      }
+      if (hudStats.state === 'EATING') {
+        return { id: '__autonomous__', label: 'Comendo', emoji: '🍽️', phase: 'acting', isAutonomous: true };
+      }
+      return null;
+    })();
+
+    const mappedQueue: TopHudQueueItem[] = actionQueue.map((q) => ({
+      id: q.id,
+      label: q.label,
+      emoji: q.emoji,
+      phase: q.phase,
+    }));
+
+    if (mappedQueue.length === 0) {
+      return autonomousDescriptor ? [autonomousDescriptor] : [];
+    }
+    if (
+      autonomousDescriptor &&
+      actionQueue[0].phase === 'walking' &&
+      pet.pendingQueuedActionId !== actionQueue[0].id
+    ) {
+      return [autonomousDescriptor, ...mappedQueue];
+    }
+    return mappedQueue;
+  })();
+
   const handleConfirmCompanion = (payload: {
     name: string;
     gender: PetGender;
@@ -9697,6 +11006,8 @@ export default function App() {
     setFurniture(starterFurniture);
     messesRef.current = [];
     setMesses([]);
+    actionQueueRef.current = [];
+    setActionQueue([]);
     setCleaningMessId(null);
     setTvChannelModalId(null);
     activeTvChannelRef.current = null;
@@ -9882,7 +11193,7 @@ export default function App() {
       return;
     }
 
-    // 3. Planting bought or starter seed in a backyard plot
+    // 3. Planting bought or starter seed in a backyard plot (walks to plot first, deducts on plant)
     if (activeSeedRef.current) {
       if (!hasGardeningKitRef.current) {
         cancelPlacementOrSeed();
@@ -9899,67 +11210,18 @@ export default function App() {
         addFloatingNotice(plot.x, plot.y - 20, 'Canteiro ocupado!', '#DC2626');
         return;
       }
-      const growthEndTime = Date.now() + SEED_CATALOG[seed].growthSeconds * 1000;
-      const updated = gardenPlotsRef.current.map((p) =>
-        p.id === plot.id
-          ? { ...p, seed, stage: 1 as const, watered: true, growthProgress: 0, growthEndTime }
-          : p
-      );
-      gardenPlotsRef.current = updated;
-      setGardenPlots(updated);
-      if (pendingStarterSeedRef.current && pendingStarterSeedRef.current === seed) {
-        const starterKey = pendingStarterSeedRef.current;
-        pendingStarterSeedRef.current = null;
-        const nextStarter = {
-          ...starterSeedsRef.current,
-          [starterKey]: Math.max(0, (starterSeedsRef.current[starterKey] || 0) - 1),
-        };
-        starterSeedsRef.current = nextStarter;
-        setStarterSeeds(nextStarter);
-      } else if (pendingOwnedSeedRef.current && pendingOwnedSeedRef.current === seed) {
-        pendingOwnedSeedRef.current = null;
-        if (seed === 'carrot' && (starterSeedsRef.current.carrot || 0) > 0) {
-          const nextStarter = {
-            ...starterSeedsRef.current,
-            carrot: Math.max(0, starterSeedsRef.current.carrot - 1),
-          };
-          starterSeedsRef.current = nextStarter;
-          setStarterSeeds(nextStarter);
-        } else if (seed === 'tomato' && (starterSeedsRef.current.tomato || 0) > 0) {
-          const nextStarter = {
-            ...starterSeedsRef.current,
-            tomato: Math.max(0, starterSeedsRef.current.tomato - 1),
-          };
-          starterSeedsRef.current = nextStarter;
-          setStarterSeeds(nextStarter);
-        } else {
-          const nextSeeds = {
-            ...seedInventoryRef.current,
-            [seed]: Math.max(0, (seedInventoryRef.current[seed] || 0) - 1),
-          };
-          seedInventoryRef.current = nextSeeds;
-          setSeedInventory(nextSeeds);
-        }
-      }
-      const gardenPet = petRef.current;
-      gardenPet.secondsWithoutAttention = 0;
-      gardenPet.hygiene = Math.max(0, (gardenPet.hygiene ?? 100) - 5);
+      pendingStarterSeedRef.current = null;
+      pendingOwnedSeedRef.current = null;
       seedPaidPriceRef.current = 0;
       setActiveSeedToPlant(null);
-      spawnParticleBurst(plot.x, plot.y - 6, 'water', 6);
-      soundFx.playWater();
-      addFloatingNotice(plot.x, plot.y - 26, 'Plantado & Regado! (-5% Higiene)', '#16A34A');
-      setHudStats((prev) => ({
-        ...prev,
-        hygiene: gardenPet.hygiene,
-        mood: describePetMood(gardenPet),
-      }));
-      awardSkillXp('jardinagem', 10, plot);
-      if (dailyWishesRef.current.some((w) => w.kind === 'water_plant')) {
-        completeWish('water_plant');
-      } else {
-        completeWish('garden_care');
-      }
+      enqueueActionRef.current({
+        kind: 'plant_plot_seed',
+        label: `Plantar ${SEED_CATALOG[seed].name}`,
+        emoji: '🌱',
+        targetPoint: { x: plot.x, y: plot.y + 38 },
+        plotId: plot.id,
+        seedType: seed,
+      });
       return;
     }
 
@@ -10237,108 +11499,27 @@ export default function App() {
         return;
       }
 
-      // 3. Clicking a Garden Plot (Water or Harvest directly)
+      // 3. Clicking a Garden Plot (Walks to plot, then Water, Harvest, or Open Seed Picker)
       const plot = findPlotAt(worldPos);
       if (plot) {
         if (plot.seed && plot.stage === 3) {
-          const pet = petRef.current;
-          pet.secondsWithoutAttention = 0;
-          if (plot.seed === 'golden') {
-            setCoins((c) => {
-              const next = c + 140;
-              coinsRef.current = next;
-              return next;
-            });
-            soundFx.playCoin();
-            pet.inspiration = Math.min(100, pet.inspiration + 12);
-            pet.bubbleText = 'Uau!! Colhemos uma fruta dourada (+140 moedas)!';
-            addFloatingNotice(plot.x, plot.y - 26, '+140 moedas (Fruto Dourado)!', '#D97706');
-          } else if (plot.seed === 'sunflower') {
-            pet.inspiration = Math.min(100, pet.inspiration + 20);
-            pet.mentalEnergy = Math.min(100, pet.mentalEnergy + 14);
-            pet.bubbleText = 'Que girassol lindo você colheu!';
-            addFloatingNotice(plot.x, plot.y - 26, '+20 Inspiração!', '#D97706');
-          } else {
-            const hungerGain = plot.seed === 'tomato' ? 35 : 30;
-            const healthGain = plot.seed === 'tomato' ? 18 : 15;
-            pet.hunger = Math.min(100, pet.hunger + hungerGain);
-            pet.health = Math.min(100, pet.health + healthGain);
-            pet.bubbleText = 'Colheita fresquinha da horta! +1 Legume na despensa!';
-            soundFx.playEat();
-            incrementDirtyDishes(1);
-            const nextPantry: PantryInventory = {
-              ...pantryRef.current,
-              garden_veggie: (pantryRef.current.garden_veggie || 0) + 1,
-            };
-            pantryRef.current = nextPantry;
-            setPantry(nextPantry);
-            addFloatingNotice(
-              plot.x,
-              plot.y - 26,
-              `+${hungerGain} Fome · +1 🥕 Legume na despensa`,
-              '#16A34A'
-            );
-          }
-          const gardenHarvestPet = petRef.current;
-          gardenHarvestPet.hygiene = Math.max(0, (gardenHarvestPet.hygiene ?? 100) - 5);
-          awardSkillXp('jardinagem', 12, plot);
-          gardenHarvestPet.bubbleKind = 'speech';
-          gardenHarvestPet.bubbleTimer = 4.2;
-          gardenHarvestPet.pendingDiaryEntry = true;
-          pushPetMemory(gardenHarvestPet, 'Comemos algo fresquinho colhido na horta do quintal!');
-          setHudStats((prev) => ({
-            ...prev,
-            hunger: gardenHarvestPet.hunger,
-            health: gardenHarvestPet.health,
-            hygiene: gardenHarvestPet.hygiene,
-            mentalEnergy: gardenHarvestPet.mentalEnergy,
-            inspiration: gardenHarvestPet.inspiration,
-            mood: describePetMood(gardenHarvestPet),
-          }));
-
-          const updated = gardenPlotsRef.current.map((p) =>
-            p.id === plot.id
-              ? {
-                  ...p,
-                  seed: null,
-                  stage: 0 as const,
-                  watered: false,
-                  growthProgress: 0,
-                  growthEndTime: undefined,
-                }
-              : p
-          );
-          gardenPlotsRef.current = updated;
-          setGardenPlots(updated);
-          completeWish('garden_care');
+          enqueueActionRef.current({
+            kind: 'harvest_plot',
+            label: 'Colher Horta',
+            emoji: '🧺',
+            targetPoint: { x: plot.x, y: plot.y + 38 },
+            plotId: plot.id,
+          });
           return;
         }
         if (plot.seed && !plot.watered && plot.stage < 3) {
-          const waterPet = petRef.current;
-          waterPet.secondsWithoutAttention = 0;
-          waterPet.hygiene = Math.max(0, (waterPet.hygiene ?? 100) - 5);
-          const remainingMs =
-            Math.max(0.05, 1 - plot.growthProgress) * SEED_CATALOG[plot.seed].growthSeconds * 1000;
-          const growthEndTime = Date.now() + remainingMs;
-          const updated = gardenPlotsRef.current.map((p) =>
-            p.id === plot.id ? { ...p, watered: true, growthEndTime } : p
-          );
-          gardenPlotsRef.current = updated;
-          setGardenPlots(updated);
-          spawnParticleBurst(plot.x, plot.y - 6, 'water', 6);
-          soundFx.playWater();
-          addFloatingNotice(plot.x, plot.y - 24, 'Regado! (-5% Higiene)', '#0284C7');
-          setHudStats((prev) => ({
-            ...prev,
-            hygiene: waterPet.hygiene,
-            mood: describePetMood(waterPet),
-          }));
-          awardSkillXp('jardinagem', 10, plot);
-          if (dailyWishesRef.current.some((w) => w.kind === 'water_plant')) {
-            completeWish('water_plant');
-          } else {
-            completeWish('garden_care');
-          }
+          enqueueActionRef.current({
+            kind: 'water_plot',
+            label: 'Regar Horta',
+            emoji: '💧',
+            targetPoint: { x: plot.x, y: plot.y + 38 },
+            plotId: plot.id,
+          });
           return;
         }
         if (!plot.seed) {
@@ -10349,12 +11530,18 @@ export default function App() {
             showKitNoticeBanner(`🌱 ${msg}`);
             return;
           }
-          setSeedPickerPlotId(plot.id);
+          enqueueActionRef.current({
+            kind: 'plant_plot_picker',
+            label: 'Plantar Horta',
+            emoji: '🌱',
+            targetPoint: { x: plot.x, y: plot.y + 38 },
+            plotId: plot.id,
+          });
           return;
         }
       }
 
-      // 4. Clicking the Pond -> Choice Modal ("🏊 Nadar no Lago" or "🎣 Pescar no Lago")
+      // 4. Clicking the Pond -> Pet walks to shore, then Choice Modal ("🏊 Nadar no Lago" or "🎣 Pescar no Lago")
       const pondNorm =
         ((worldPos.x - 1142.5) / 86) ** 2 + ((worldPos.y - 262.5) / 66) ** 2;
       if (pondNorm <= 1) {
@@ -10370,9 +11557,12 @@ export default function App() {
           return;
         }
 
-        setSelectedFurnitureId(null);
-        pendingGateCityMapRef.current = false;
-        setLakeActionOpen(true);
+        enqueueActionRef.current({
+          kind: 'open_lake',
+          label: 'Ir ao Lago',
+          emoji: '🌊',
+          targetPoint: getPondApproachPoint(pet, houseTierRef.current),
+        });
         return;
       }
 
@@ -10381,8 +11571,13 @@ export default function App() {
       const messHit = findMessAt(worldPos);
       if (messHit && (!hit || isRugFurniture(hit.type))) {
         pendingGateCityMapRef.current = false;
-        setSelectedFurnitureId(null);
-        setCleaningMessId(messHit.id);
+        enqueueActionRef.current({
+          kind: 'clean_mess',
+          label: 'Limpar Bagunça',
+          emoji: '🧽',
+          targetPoint: { x: messHit.x, y: messHit.y + 18 },
+          messId: messHit.id,
+        });
         return;
       }
       if (hit) {
@@ -10401,23 +11596,41 @@ export default function App() {
         if (isFridgeFurniture(hit.type)) {
           handleOpenFridge(hit.id);
         } else if (isStoveFurniture(hit.type)) {
-          setCookingStoveId(hit.id);
+          enqueueActionRef.current({
+            kind: 'cook_stove',
+            label: 'Cozinhar',
+            emoji: '🍳',
+            targetPoint: getApproachPoint(hit, houseTierRef.current),
+            furnitureId: hit.id,
+          });
         } else if (hit.isBroken && isBreakableFurniture(hit.type)) {
           handleOpenRepairChoice(hit.id);
         } else if (hit.type === 'easel') {
-          setEaselModalOpen(true);
+          enqueueActionRef.current({
+            kind: 'open_easel',
+            label: 'Usar Cavalete',
+            emoji: '🎨',
+            targetPoint: getApproachPoint(hit, houseTierRef.current),
+            furnitureId: hit.id,
+          });
         } else if (hit.type === 'diary') {
           handleOpenDiaryModal(hit.id);
         } else if (isBookshelfFurniture(hit.type)) {
-          setBookshelfModalId(hit.id);
+          enqueueActionRef.current({
+            kind: 'open_bookshelf',
+            label: 'Ler Estante',
+            emoji: '📚',
+            targetPoint: getApproachPoint(hit, houseTierRef.current),
+            furnitureId: hit.id,
+          });
         } else if (isTvFurniture(hit.type)) {
           handleWatchTv(hit.id);
         } else if (hit.type === 'ball') {
-          handleOpenPenaltyGame({ x: hit.x, y: hit.y });
+          handleOpenPenaltyGame({ x: hit.x, y: hit.y }, hit.id);
         } else if (hit.type === 'fishing_rod') {
-          handleOpenFishingGame({ x: hit.x, y: hit.y });
+          handleOpenFishingGame({ x: hit.x, y: hit.y }, hit.id);
         } else if (hit.type === 'basketball_hoop') {
-          handleOpenBasketballGame({ x: hit.x, y: hit.y });
+          handleOpenBasketballGame({ x: hit.x, y: hit.y }, hit.id);
         } else if (hit.type === 'arcade_cabinet') {
           handleOpenFlappyGame({ x: hit.x, y: hit.y }, hit.id);
         } else if (isInstrumentFurniture(hit.type)) {
@@ -10964,6 +12177,10 @@ export default function App() {
         };
         setCameraFollowsPet(true);
         setSelectedFurnitureId(null);
+        actionQueueRef.current = [];
+        setActionQueue([]);
+        activeSinkActionRef.current = null;
+        activeGardenActionRef.current = null;
         setEaselModalOpen(false);
         setCollabOpen(false);
         setCreatorState({ open: false, canCancel: true });
@@ -11039,6 +12256,10 @@ export default function App() {
     returningHomeFromGateRef.current = false;
     setSeedPickerPlotId(null);
     pendingGateCityMapRef.current = false;
+    actionQueueRef.current = [];
+    setActionQueue([]);
+    activeSinkActionRef.current = null;
+    activeGardenActionRef.current = null;
     recentCompletedWishKindsRef.current = [];
     wishCycleRefillAtRef.current = 0;
     setDiaryModal({ open: false, furnitureId: null, phase: 'choice' });
@@ -11306,6 +12527,9 @@ export default function App() {
           onImportSave={handleImportSave}
           adultMode={adultMode}
           onToggleAdultMode={() => setAdultMode((prev) => !prev)}
+          actionQueue={topHudQueueItems}
+          onCancelQueuedAction={handleCancelQueuedAction}
+          showActionQueue={activeScene === 'home'}
         />
       )}
 
@@ -11793,28 +13017,49 @@ export default function App() {
         unreadMailCount={unreadMailCount}
         onOpenInventory={() => setInventoryOpen(true)}
         onOpenFridge={handleOpenFridge}
-        onOpenCooking={(id) => setCookingStoveId(id)}
+        onOpenCooking={(id) => {
+          const stove = furnitureRef.current.find((f) => f.id === id);
+          if (!stove) return;
+          enqueueActionRef.current({
+            kind: 'cook_stove',
+            label: 'Cozinhar',
+            emoji: '🍳',
+            targetPoint: getApproachPoint(stove, houseTierRef.current),
+            furnitureId: stove.id,
+          });
+        }}
         onCallTechnician={handleCallTechnician}
         onOpenRepairMinigame={handleOpenRepairMinigame}
         onOpenMailbox={() => setMailboxOpen(true)}
         onOpenDiary={handleOpenDiaryModal}
-        onOpenBookshelf={(id) => setBookshelfModalId(id)}
+        onOpenBookshelf={(id) => {
+          const shelf = furnitureRef.current.find((f) => f.id === id);
+          if (!shelf) return;
+          enqueueActionRef.current({
+            kind: 'open_bookshelf',
+            label: 'Ler Estante',
+            emoji: '📚',
+            targetPoint: getApproachPoint(shelf, houseTierRef.current),
+            furnitureId: shelf.id,
+          });
+        }}
         onOpenCollabPaint={handleStartCollabPaintRequest}
         onEncourageSoloPaint={handleEncourageSoloPaint}
         onSuggestPcResearch={handleSuggestPcResearch}
         onWatchTv={handleWatchTv}
         onOpenPenaltyGame={() =>
           handleOpenPenaltyGame(
-            selectedFurniture ? { x: selectedFurniture.x, y: selectedFurniture.y } : undefined
+            selectedFurniture ? { x: selectedFurniture.x, y: selectedFurniture.y } : undefined,
+            selectedFurniture?.id
           )
         }
         onOpenFishingGame={(id) => {
           const item = furnitureRef.current.find((f) => f.id === id);
-          handleOpenFishingGame(item ? { x: item.x, y: item.y } : undefined);
+          handleOpenFishingGame(item ? { x: item.x, y: item.y } : undefined, id);
         }}
         onOpenBasketballGame={(id) => {
           const item = furnitureRef.current.find((f) => f.id === id);
-          handleOpenBasketballGame(item ? { x: item.x, y: item.y } : undefined);
+          handleOpenBasketballGame(item ? { x: item.x, y: item.y } : undefined, id);
         }}
         onOpenFlappyGame={(id) => {
           const item = furnitureRef.current.find((f) => f.id === id);
@@ -11948,13 +13193,22 @@ export default function App() {
         onClose={() => setFridgeModalId(null)}
         onServeFood={handleServeFoodFromFridge}
         onOpenStove={() => {
+          setFridgeModalId(null);
           const stove = furnitureRef.current.find((f) => isStoveFurniture(f.type));
-          if (stove) setCookingStoveId(stove.id);
+          if (stove) {
+            enqueueActionRef.current({
+              kind: 'cook_stove',
+              label: 'Cozinhar',
+              emoji: '🍳',
+              targetPoint: getApproachPoint(stove, houseTierRef.current),
+              furnitureId: stove.id,
+            });
+          }
         }}
         onCallTechnician={handleCallTechnician}
         onOpenRepairMinigame={(id) => {
           setFridgeModalId(null);
-          handleOpenRepairMinigame(id);
+          openRepairModalImmediate(id, 'minigame');
         }}
       />
 
@@ -11980,7 +13234,7 @@ export default function App() {
         onOpenRepairMinigame={(id) => {
           setActiveCookingSession(null);
           setCookingStoveId(null);
-          handleOpenRepairMinigame(id);
+          openRepairModalImmediate(id, 'minigame');
         }}
       />
 
@@ -12304,14 +13558,27 @@ export default function App() {
           const f = furnitureRef.current.find((x) => isFridgeFurniture(x.type));
           if (f) {
             setInventoryOpen(false);
-            handleServeFoodFromFridge(foodId, f.id);
+            enqueueActionRef.current({
+              kind: 'serve_food',
+              label: 'Servir Comida',
+              emoji: FOOD_CATALOG[foodId]?.emoji ?? '🍽️',
+              targetPoint: getApproachPoint(f, houseTierRef.current),
+              furnitureId: f.id,
+              foodId,
+            });
           }
         }}
         onOpenStoveFromInventory={() => {
           const s = furnitureRef.current.find((x) => isStoveFurniture(x.type));
           if (s) {
             setInventoryOpen(false);
-            setCookingStoveId(s.id);
+            enqueueActionRef.current({
+              kind: 'cook_stove',
+              label: 'Cozinhar',
+              emoji: '🍳',
+              targetPoint: getApproachPoint(s, houseTierRef.current),
+              furnitureId: s.id,
+            });
           }
         }}
         onSelectSeed={(seed) => {
@@ -12325,7 +13592,13 @@ export default function App() {
           const shelf = furnitureRef.current.find((x) => isBookshelfFurniture(x.type));
           if (shelf) {
             setInventoryOpen(false);
-            setBookshelfModalId(shelf.id);
+            enqueueActionRef.current({
+              kind: 'open_bookshelf',
+              label: 'Ler Estante',
+              emoji: '📚',
+              targetPoint: getApproachPoint(shelf, houseTierRef.current),
+              furnitureId: shelf.id,
+            });
           }
         }}
         onEquipAccessory={handleEquipAccessory}

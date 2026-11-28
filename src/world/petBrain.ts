@@ -113,10 +113,14 @@ export interface PetTickCallbacks {
   onStartDiary: (petSnapshot: PetState) => void;
   onPlayEatSound: () => void;
   onPlayKickSound: () => void;
+  onPlayWaterSound?: () => void;
   onFinishEating?: () => void;
   onBathroomAccident?: (x: number, y: number, hygieneLoss: number, affinityLoss: number) => void;
   onIdleAffinityDecay?: (loss: number) => void;
   onMusicSessionTick?: (xpGain: number, family: InstrumentFamily, instrumentType: FurnitureType) => void;
+  onQueuedActionArrived?: (actionId: string, pet: PetState) => void;
+  onFinishWashSink?: (furnitureId: string | null, pet: PetState) => void;
+  onFinishGardening?: (targetPlotId: string | null, targetFurnitureId: string | null, pet: PetState) => void;
 }
 
 function addTraitWithBonus(pet: PetState, key: TraitKey, baseDelta: number): void {
@@ -270,7 +274,7 @@ function findClosestFurniture(
   return best;
 }
 
-function getApproachPoint(item: PlacedFurniture, houseTier: HouseTier = 0): Vec2 {
+export function getApproachPoint(item: PlacedFurniture, houseTier: HouseTier = 0): Vec2 {
   const candidates: Vec2[] =
     isBedFurniture(item.type) ||
     isBathFixtureFurniture(item.type) ||
@@ -295,6 +299,26 @@ function getApproachPoint(item: PlacedFurniture, houseTier: HouseTier = 0): Vec2
     }
   }
   return { x: item.x, y: item.y + 34 };
+}
+
+export function getPondApproachPoint(from: Vec2, houseTier: HouseTier = 0): Vec2 {
+  const shorePoints: Vec2[] = [
+    { x: 1034, y: 266 },
+    { x: 1142, y: 356 },
+    { x: 1252, y: 266 },
+    { x: 1142, y: 174 },
+  ];
+  let best = shorePoints[0];
+  let bestDist = Infinity;
+  for (const pt of shorePoints) {
+    if (isPointBlocked(pt.x, pt.y, 16, houseTier)) continue;
+    const d = Math.hypot(pt.x - from.x, pt.y - from.y);
+    if (d < bestDist) {
+      bestDist = d;
+      best = pt;
+    }
+  }
+  return best;
 }
 
 export function sendPetToBath(pet: PetState, bathItem: PlacedFurniture): void {
@@ -471,7 +495,8 @@ export function stepPetSimulation(
   canAutonomousPaint = true,
   roomComfortBonus = 0,
   messCount = 0,
-  houseComfort?: HouseComfortSummary
+  houseComfort?: HouseComfortSummary,
+  holdIdleAtTarget = false
 ): void {
   const dt = Math.min(dtReal * timeScale, 0.12);
   const nowMs = Date.now();
@@ -690,7 +715,9 @@ export function stepPetSimulation(
     pet.state !== 'BROWSING' &&
     pet.state !== 'WRITING_DIARY' &&
     pet.state !== 'PLAYING_BALL' &&
-    pet.state !== 'PLAYING_MUSIC'
+    pet.state !== 'PLAYING_MUSIC' &&
+    pet.state !== 'WASHING_SINK' &&
+    pet.state !== 'GARDENING'
   ) {
     pet.boredom = Math.min(100, pet.boredom + 1.1 * dt);
   }
@@ -1144,6 +1171,45 @@ export function stepPetSimulation(
       return;
     }
 
+    case 'WASHING_SINK': {
+      pet.vx = 0;
+      pet.vy = 0;
+      pet.isLookingAtScreen = false;
+      const prevBucket = Math.floor(pet.stateTimer * 1.1);
+      pet.stateTimer -= dt;
+      const nextBucket = Math.floor(pet.stateTimer * 1.1);
+      if (prevBucket !== nextBucket && pet.stateTimer > 0) {
+        callbacks.onPlayWaterSound?.();
+      }
+      if (pet.stateTimer <= 0) {
+        const sinkId = pet.targetFurnitureId;
+        pet.state = 'WANDERING';
+        pet.targetFurnitureId = null;
+        pet.stateTimer = 1.2;
+        pet.happyEyesTimer = Math.max(pet.happyEyesTimer, 1.4);
+        callbacks.onFinishWashSink?.(sinkId, pet);
+      }
+      return;
+    }
+
+    case 'GARDENING': {
+      pet.vx = 0;
+      pet.vy = 0;
+      pet.isLookingAtScreen = false;
+      pet.stateTimer -= dt;
+      if (pet.stateTimer <= 0) {
+        const plotId = pet.targetPlotId;
+        const potId = pet.targetFurnitureId;
+        pet.state = 'WANDERING';
+        pet.targetPlotId = null;
+        pet.targetFurnitureId = null;
+        pet.stateTimer = 1.2;
+        pet.happyEyesTimer = Math.max(pet.happyEyesTimer, 1.4);
+        callbacks.onFinishGardening?.(plotId, potId, pet);
+      }
+      return;
+    }
+
     case 'BATHING': {
       pet.vx = 0;
       pet.vy = 0;
@@ -1264,6 +1330,17 @@ export function stepPetSimulation(
       pet.isLookingAtScreen = pet.targetFurnitureId === SEEK_PLAYER_TARGET_ID;
       const arrived = followPath(pet, dt, 128);
       if (arrived) {
+        if (pet.pendingQueuedActionId) {
+          const actionId = pet.pendingQueuedActionId;
+          pet.pendingQueuedActionId = null;
+          pet.vx = 0;
+          pet.vy = 0;
+          pet.isLookingAtScreen = false;
+          pet.state = 'WANDERING';
+          pet.stateTimer = 0.8;
+          callbacks.onQueuedActionArrived?.(actionId, pet);
+          return;
+        }
         if (pet.targetFurnitureId === SEEK_PLAYER_TARGET_ID) {
           pet.targetFurnitureId = null;
           pet.state = 'CALLING_PLAYER';
@@ -1516,6 +1593,13 @@ export function stepPetSimulation(
         pet.pendingDiaryEntry = true;
         pushPetMemory(pet, 'Passei tanta fome (0%) que revirei a cozinha sozinho (-10 Afinidade).');
         setBubble(pet, 'Morrendo de fome! (-10 Afinidade)', 'speech', 3.8);
+        return;
+      }
+
+      if (holdIdleAtTarget) {
+        pet.vx = 0;
+        pet.vy = 0;
+        pet.path = [];
         return;
       }
 

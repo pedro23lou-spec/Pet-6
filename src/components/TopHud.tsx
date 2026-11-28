@@ -24,6 +24,14 @@ import { GeminiApiKeyPanel } from './GeminiApiKeyPanel';
 
 export type SimTimeScale = 0 | 1 | 2;
 
+export interface TopHudQueueItem {
+  id: string;
+  label: string;
+  emoji: string;
+  phase: 'walking' | 'acting';
+  isAutonomous?: boolean;
+}
+
 interface TopHudProps {
   petName: string;
   onChangePetName: (newName: string) => void;
@@ -48,6 +56,9 @@ interface TopHudProps {
   onImportSave: (jsonText: string) => { ok: boolean; message: string };
   adultMode?: boolean;
   onToggleAdultMode?: () => void;
+  actionQueue?: TopHudQueueItem[];
+  onCancelQueuedAction?: (id: string) => void;
+  showActionQueue?: boolean;
 }
 
 const TIME_META: Record<TimeOfDay, { label: string; emoji: string }> = {
@@ -86,6 +97,9 @@ export const TopHud: React.FC<TopHudProps> = ({
   onImportSave,
   adultMode = false,
   onToggleAdultMode,
+  actionQueue = [],
+  onCancelQueuedAction,
+  showActionQueue = true,
 }) => {
   const [clockMenuOpen, setClockMenuOpen] = useState(false);
   const [gearMenuOpen, setGearMenuOpen] = useState(false);
@@ -134,104 +148,173 @@ export const TopHud: React.FC<TopHudProps> = ({
   return (
     <>
       <header className="pointer-events-none fixed top-0 inset-x-0 z-25 pt-[max(0.625rem,env(safe-area-inset-top))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] sm:px-4 sm:pt-[max(0.75rem,env(safe-area-inset-top))] flex items-start justify-between gap-3">
-        {/* Left: Retractable Clock + Balance */}
-        <div ref={clockWrapRef} className="pointer-events-auto relative">
-          <button
-            type="button"
-            onClick={() => {
-              setClockMenuOpen((prev) => !prev);
-              setGearMenuOpen(false);
-            }}
-            aria-expanded={clockMenuOpen}
-            aria-label="Relógio, saldo e velocidade do tempo"
-            title={`Horário (${timeLabel}) · Clique para pausar ou mudar velocidade`}
-            className={`flex items-center gap-2 px-3 py-1.5 rounded-2xl border backdrop-blur-md shadow-[0_6px_20px_rgba(32,24,16,0.14)] text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
-              timeScale === 0
-                ? 'bg-amber-50/95 border-amber-400 text-[#2B2520]'
-                : 'bg-[#FAF7F2]/92 border-[#DFD5C5] text-[#2B2520] hover:bg-[#FAF7F2]'
-            }`}
-          >
-            <span className="inline-flex items-center gap-1.5">
-              <span aria-hidden="true">{timeEmoji}</span>
-              <span className="tabular-nums font-bold tracking-tight">{clockText}</span>
-              {timeScale === 0 && (
-                <span className="text-[10.5px] font-bold text-amber-800">⏸</span>
-              )}
-              {timeScale === 2 && (
-                <span className="text-[10.5px] font-bold text-emerald-700">2x</span>
-              )}
-            </span>
-
-            <span aria-hidden="true" className="text-[#C7B9A5]">
-              ·
-            </span>
-
-            <span className="inline-flex items-center gap-1 text-amber-800 font-bold tabular-nums">
-              <Coins className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-              <span>{coins}</span>
-            </span>
-
-            <ChevronDown
-              className={`w-3.5 h-3.5 text-[#7A6E61] transition-transform duration-150 ${
-                clockMenuOpen ? 'rotate-180' : ''
+        {/* Left: Retractable Clock + Balance & Sims-style Action Queue */}
+        <div className="flex flex-col items-start gap-2 max-w-[calc(100vw-68px)]">
+          <div ref={clockWrapRef} className="pointer-events-auto relative">
+            <button
+              type="button"
+              onClick={() => {
+                setClockMenuOpen((prev) => !prev);
+                setGearMenuOpen(false);
+              }}
+              aria-expanded={clockMenuOpen}
+              aria-label="Relógio, saldo e velocidade do tempo"
+              title={`Horário (${timeLabel}) · Clique para pausar ou mudar velocidade`}
+              className={`flex items-center gap-2 px-3 py-1.5 rounded-2xl border backdrop-blur-md shadow-[0_6px_20px_rgba(32,24,16,0.14)] text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                timeScale === 0
+                  ? 'bg-amber-50/95 border-amber-400 text-[#2B2520]'
+                  : 'bg-[#FAF7F2]/92 border-[#DFD5C5] text-[#2B2520] hover:bg-[#FAF7F2]'
               }`}
-            />
-          </button>
-
-          {/* Floating Speed Popover */}
-          {clockMenuOpen && (
-            <div
-              role="group"
-              aria-label="Controles de tempo"
-              className="absolute left-0 top-full mt-2 bg-[#FAF7F2]/96 backdrop-blur-md border border-[#DFD5C5] rounded-2xl shadow-xl p-1.5 flex items-center gap-1 z-30"
             >
-              <button
-                type="button"
-                onClick={() => {
-                  onChangeTimeScale(0);
-                  setClockMenuOpen(false);
-                }}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                  timeScale === 0
-                    ? 'bg-amber-600 text-white shadow-xs'
-                    : 'text-[#5C5044] hover:bg-[#EFE8DC] hover:text-[#2B2520]'
-                }`}
-              >
-                <Pause className="w-3.5 h-3.5" />
-                <span>Pause</span>
-              </button>
+              <span className="inline-flex items-center gap-1.5">
+                <span aria-hidden="true">{timeEmoji}</span>
+                <span className="tabular-nums font-bold tracking-tight">{clockText}</span>
+                {timeScale === 0 && (
+                  <span className="text-[10.5px] font-bold text-amber-800">⏸</span>
+                )}
+                {timeScale === 2 && (
+                  <span className="text-[10.5px] font-bold text-emerald-700">2x</span>
+                )}
+              </span>
 
-              <button
-                type="button"
-                onClick={() => {
-                  onChangeTimeScale(1);
-                  setClockMenuOpen(false);
-                }}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                  timeScale === 1
-                    ? 'bg-[#2B2520] text-[#FAF7F2] shadow-xs'
-                    : 'text-[#5C5044] hover:bg-[#EFE8DC] hover:text-[#2B2520]'
-                }`}
-              >
-                <Play className="w-3.5 h-3.5" />
-                <span>1x</span>
-              </button>
+              <span aria-hidden="true" className="text-[#C7B9A5]">
+                ·
+              </span>
 
-              <button
-                type="button"
-                onClick={() => {
-                  onChangeTimeScale(2);
-                  setClockMenuOpen(false);
-                }}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                  timeScale === 2
-                    ? 'bg-emerald-700 text-white shadow-xs'
-                    : 'text-[#5C5044] hover:bg-[#EFE8DC] hover:text-[#2B2520]'
+              <span className="inline-flex items-center gap-1 text-amber-800 font-bold tabular-nums">
+                <Coins className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                <span>{coins}</span>
+              </span>
+
+              <ChevronDown
+                className={`w-3.5 h-3.5 text-[#7A6E61] transition-transform duration-150 ${
+                  clockMenuOpen ? 'rotate-180' : ''
                 }`}
+              />
+            </button>
+
+            {/* Floating Speed Popover */}
+            {clockMenuOpen && (
+              <div
+                role="group"
+                aria-label="Controles de tempo"
+                className="absolute left-0 top-full mt-2 bg-[#FAF7F2]/96 backdrop-blur-md border border-[#DFD5C5] rounded-2xl shadow-xl p-1.5 flex items-center gap-1 z-30"
               >
-                <FastForward className="w-3.5 h-3.5" />
-                <span>2x</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChangeTimeScale(0);
+                    setClockMenuOpen(false);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    timeScale === 0
+                      ? 'bg-amber-600 text-white shadow-xs'
+                      : 'text-[#5C5044] hover:bg-[#EFE8DC] hover:text-[#2B2520]'
+                  }`}
+                >
+                  <Pause className="w-3.5 h-3.5" />
+                  <span>Pause</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChangeTimeScale(1);
+                    setClockMenuOpen(false);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    timeScale === 1
+                      ? 'bg-[#2B2520] text-[#FAF7F2] shadow-xs'
+                      : 'text-[#5C5044] hover:bg-[#EFE8DC] hover:text-[#2B2520]'
+                  }`}
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  <span>1x</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChangeTimeScale(2);
+                    setClockMenuOpen(false);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    timeScale === 2
+                      ? 'bg-emerald-700 text-white shadow-xs'
+                      : 'text-[#5C5044] hover:bg-[#EFE8DC] hover:text-[#2B2520]'
+                  }`}
+                >
+                  <FastForward className="w-3.5 h-3.5" />
+                  <span>2x</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {showActionQueue && actionQueue.length > 0 && (
+            <div
+              role="region"
+              aria-label="Fila de ações do pet"
+              className="pointer-events-auto flex items-center flex-wrap gap-1.5"
+            >
+              {actionQueue.slice(0, 8).map((item, idx) => {
+                const isActive = idx === 0;
+                const isWalking = isActive && item.phase === 'walking';
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onCancelQueuedAction?.(item.id)}
+                    title={
+                      isActive
+                        ? `${isWalking ? 'Indo até' : 'Em andamento'}: ${item.label} (toque para cancelar)`
+                        : `Na fila (#${idx + 1}): ${item.label} (toque para cancelar)`
+                    }
+                    aria-label={
+                      isActive
+                        ? `Cancelar ação em andamento: ${item.label}`
+                        : `Cancelar ação na fila: ${item.label}`
+                    }
+                    className={`group relative flex items-center justify-center rounded-xl backdrop-blur-md transition-all cursor-pointer active:scale-95 ${
+                      isActive
+                        ? isWalking
+                          ? 'w-10 h-10 bg-amber-50/95 border-2 border-amber-500 ring-2 ring-amber-400/30 shadow-[0_6px_16px_rgba(32,24,16,0.18)]'
+                          : 'w-10 h-10 bg-emerald-50/95 border-2 border-emerald-500 ring-2 ring-emerald-400/30 shadow-[0_6px_16px_rgba(32,24,16,0.18)]'
+                        : 'w-9 h-9 bg-[#FAF7F2]/92 border border-[#DFD5C5] hover:bg-rose-50 hover:border-rose-300 shadow-[0_4px_12px_rgba(32,24,16,0.12)]'
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={isActive ? 'text-lg leading-none' : 'text-base leading-none'}
+                    >
+                      {item.emoji}
+                    </span>
+
+                    {isActive && (
+                      <span
+                        aria-hidden="true"
+                        className={`absolute -bottom-1 left-1/2 -translate-x-1/2 px-1 rounded-full text-[8px] font-bold leading-tight text-white shadow-xs ${
+                          isWalking ? 'bg-amber-600' : 'bg-emerald-600'
+                        }`}
+                      >
+                        {isWalking ? '🚶' : '▶'}
+                      </span>
+                    )}
+
+                    <span
+                      aria-hidden="true"
+                      className="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-[#2B2520]/80 group-hover:bg-rose-600 text-white text-[9px] font-bold flex items-center justify-center shadow-xs transition-colors"
+                    >
+                      ×
+                    </span>
+                  </button>
+                );
+              })}
+              {actionQueue.length > 8 && (
+                <span className="px-1.5 py-0.5 rounded-lg bg-[#FAF7F2]/90 border border-[#DFD5C5] text-[10px] font-bold text-[#6C6054] tabular-nums">
+                  +{actionQueue.length - 8}
+                </span>
+              )}
             </div>
           )}
         </div>

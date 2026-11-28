@@ -125,6 +125,8 @@ export interface RenderOptions {
   tvActiveChannel?: TvChannelId | null;
   screenApproach?: ScreenApproachRenderState | null;
   hasUnreadDiary?: boolean;
+  activeWalkTarget?: { x: number; y: number; emoji?: string } | null;
+  queuedWalkTargets?: Array<{ x: number; y: number; emoji: string }>;
   notices: FloatingNotice[];
   hearts: HeartParticle[];
 }
@@ -4101,6 +4103,25 @@ function drawPet(
     ctx.restore();
   }
 
+  if (pet.state === 'WASHING_SINK' || pet.state === 'GARDENING') {
+    const isGardening = pet.state === 'GARDENING';
+    ctx.save();
+    for (let i = 0; i < 4; i++) {
+      const phase = (timeSec * 1.15 + i * 0.25) % 1;
+      const px = pet.x - 12 + i * 8 + Math.sin(timeSec * 5 + i) * 3;
+      const py = pet.y - 2 - phase * 24;
+      ctx.globalAlpha = (1 - phase) * 0.9;
+      ctx.fillStyle = isGardening ? (i % 2 === 0 ? '#38BDF8' : '#22C55E') : '#E0F2FE';
+      ctx.strokeStyle = isGardening ? '#0284C7' : '#38BDF8';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(px, py, 2.8 + (i % 2), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   if (isBathing) {
     ctx.save();
     for (let b = 0; b < 5; b++) {
@@ -4665,6 +4686,8 @@ export function renderWorldCanvas(opts: RenderOptions): void {
     indoorPotCooldowns = {},
     tvActiveChannel = null,
     hasUnreadDiary = false,
+    activeWalkTarget = null,
+    queuedWalkTargets = [],
     screenApproach = null,
     notices,
     hearts,
@@ -4704,6 +4727,58 @@ export function renderWorldCanvas(opts: RenderOptions): void {
   drawStaticProps(ctx, timeSec, hoveredPond, lakeCooldownMs, pondSplashUntil > Date.now(), houseTier);
   drawWalls(ctx, houseTier);
   drawHungArtworks(ctx, artworks, houseTier);
+
+  // Subtle Sims-style walking breadcrumbs and target ring when walking to a queued target
+  if (!petOutInCityLabel && pet.state === 'WALKING_TO_OBJECT' && (activeWalkTarget || pet.pendingQueuedActionId)) {
+    const dest =
+      activeWalkTarget ??
+      (pet.path.length > 0 ? pet.path[pet.path.length - 1] : null);
+    if (pet.path.length > 0) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(16, 185, 129, 0.38)';
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([5, 7]);
+      ctx.lineDashOffset = -timeSec * 22;
+      ctx.beginPath();
+      ctx.moveTo(pet.x, pet.y + 8);
+      for (const wp of pet.path) {
+        ctx.lineTo(wp.x, wp.y + 4);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+    if (dest) {
+      const pulse = 1 + Math.sin(timeSec * 5.2) * 0.14;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(16, 185, 129, 0.72)';
+      ctx.fillStyle = 'rgba(16, 185, 129, 0.14)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(dest.x, dest.y + 6, 16 * pulse, 9 * pulse, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  if (!petOutInCityLabel && queuedWalkTargets.length > 0) {
+    ctx.save();
+    for (let qi = 0; qi < queuedWalkTargets.length; qi++) {
+      const qt = queuedWalkTargets[qi];
+      ctx.fillStyle = 'rgba(250, 247, 242, 0.88)';
+      ctx.strokeStyle = 'rgba(217, 119, 6, 0.75)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(qt.x, qt.y - 22, 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.font = '11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(qt.emoji, qt.x, qt.y - 21);
+    }
+    ctx.restore();
+  }
 
   const sortedFurniture = sortFurnitureLayers(furniture);
   const rugItems = sortedFurniture.filter((f) => isRugFurniture(f.type));
@@ -4754,6 +4829,8 @@ export function renderWorldCanvas(opts: RenderOptions): void {
         pet.state === 'WRITING_DIARY' ||
         pet.state === 'PLAYING_BALL' ||
         pet.state === 'PLAYING_MUSIC' ||
+        pet.state === 'WASHING_SINK' ||
+        pet.state === 'GARDENING' ||
         pet.state === 'BATHING' ||
         pet.state === 'USING_TOILET' ||
         pet.state === 'EATING' ||
